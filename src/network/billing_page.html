@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>피망 - 대한민국 No.1 게임포털 피망!</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%278%27 fill=%27%232c79d8%27/%3E%3Ctext x=%2732%27 y=%2743%27 font-size=%2734%27 text-anchor=%27middle%27 fill=%27white%27 font-family=%27Arial%27%3EP%3C/text%3E%3C/svg%3E">
+  <style type="text/css">
+    html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: #e6e2d3;
+      overflow: hidden;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: #e6e2d3;
+      font-family: Gulim, Dotum, sans-serif;
+      font-size: 11px;
+      color: #222;
+      overflow: hidden;
+    }
+    body.web-browser {
+      background: #d4d0c8;
+      overflow: auto;
+    }
+    .window {
+      width: 100%;
+      max-width: 462px;
+      margin: 0 auto;
+      border: 1px solid #a9a28f;
+      background: #ece9d8;
+      box-shadow: 0 0 0 1px #fff inset;
+      box-sizing: border-box;
+    }
+    body.web-browser .window {
+      margin: 8px auto;
+    }
+    .scroll-body {
+      padding: 7px 9px 5px 9px;
+      height: 412px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      box-sizing: border-box;
+    }
+    body.web-browser .scroll-body {
+      height: auto;
+      overflow: visible;
+    }
+    .action-footer {
+      border-top: 1px solid #d5d0c0;
+      background: #ece9d8;
+      padding: 5px 8px;
+      text-align: center;
+      height: 33px;
+      box-sizing: border-box;
+    }
+    .section-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 5px 0;
+    }
+    .section-table td {
+      padding: 0;
+      vertical-align: middle;
+    }
+    .section-left {
+      font-weight: bold;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .section-right {
+      text-align: right;
+      color: #666;
+      font-size: 10px;
+      letter-spacing: -0.3px;
+      font-weight: normal;
+      white-space: nowrap;
+    }
+    .subtle {
+      color: #666;
+      font-size: 10px;
+      font-weight: normal;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ff8a00;
+      border: 1px solid #d56e0a;
+      vertical-align: middle;
+      margin-right: 4px;
+      box-sizing: border-box;
+    }
+    .sq-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      background: #ffb545;
+      border: 1px solid #d38f2f;
+      border-radius: 2px;
+      vertical-align: middle;
+      margin-right: 4px;
+      box-sizing: border-box;
+    }
+    .box {
+      border: 1px solid #c5bfae;
+      background: #f5f3ea;
+      padding: 5px 6px;
+      border-radius: 3px;
+      margin-bottom: 5px;
+    }
+    .ivory-strip {
+      border: 1px solid #d7d1bf;
+      background: #efece1;
+      padding: 4px 6px;
+      border-radius: 2px;
+      margin: 5px 0;
+    }
+    .ivory-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .ivory-table td {
+      padding: 0;
+      vertical-align: middle;
+    }
+    .ivory-right {
+      text-align: right;
+      white-space: nowrap;
+    }
+    .methods-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .methods-table td {
+      padding: 2px 1px;
+      white-space: nowrap;
+      vertical-align: middle;
+      font-size: 11px;
+      letter-spacing: -0.4px;
+    }
+    .methods-table label,
+    .card-table label,
+    .field-row label {
+      cursor: pointer;
+    }
+    .methods-table input[type="radio"],
+    .card-table input[type="radio"],
+    .terms input[type="checkbox"],
+    .ivory-strip input[type="checkbox"] {
+      vertical-align: middle;
+      margin: 0 2px 0 0;
+    }
+    select,
+    input[type="text"],
+    input[type="password"] {
+      border: 1px solid #7f9db9;
+      background: #fff;
+      height: 19px;
+      line-height: 17px;
+      font-size: 11px;
+      padding: 0 3px;
+      font-family: Gulim, Dotum, sans-serif;
+      box-sizing: border-box;
+      vertical-align: middle;
+    }
+    input[disabled],
+    select[disabled] {
+      background: #efefef;
+      color: #777;
+    }
+    .inline-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .inline-table td {
+      padding: 0;
+      vertical-align: middle;
+    }
+    .label-chip {
+      display: inline-block;
+      font-weight: bold;
+      width: 64px;
+      white-space: nowrap;
+    }
+    .amount-input {
+      width: 88px;
+      text-align: right;
+      margin-right: 2px;
+      font-size: 11px;
+    }
+    .small-btn,
+    .btn {
+      height: 19px;
+      border: 1px solid #7f9db9;
+      background: #eaeaea;
+      background: linear-gradient(#ffffff, #e6e6e6);
+      box-shadow: 0 0 0 1px #fff inset;
+      font-family: Gulim, Dotum, sans-serif;
+      font-size: 11px;
+      color: #222;
+      cursor: pointer;
+      padding: 0 6px;
+      vertical-align: middle;
+    }
+    .btn {
+      min-width: 66px;
+      height: 22px;
+      margin: 0 3px;
+    }
+    .hint {
+      color: #666;
+      font-size: 11px;
+    }
+    .cash-badge {
+      color: #9b4b21;
+      font-size: 11px;
+      font-weight: bold;
+      white-space: nowrap;
+    }
+    .pay-panel {
+      border: 1px solid #c5bfae;
+      background: #fffdf6;
+      border-radius: 3px;
+      margin-bottom: 5px;
+    }
+    .pay-head {
+      padding: 5px 7px;
+      border-bottom: 1px dotted #bdb7a8;
+      font-weight: bold;
+    }
+    .pay-body {
+      padding: 6px 7px;
+      line-height: 1.45;
+    }
+    .form-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .form-table td {
+      padding: 2px 0;
+      vertical-align: middle;
+    }
+    .row-label {
+      width: 92px;
+      color: #222;
+      white-space: nowrap;
+      letter-spacing: -0.4px;
+    }
+    .mini {
+      width: 44px;
+    }
+    .micro {
+      width: 36px;
+    }
+    .mid {
+      width: 58px;
+    }
+    .wide {
+      width: 140px;
+    }
+    .sel-sm {
+      width: 52px;
+    }
+    .sel-md {
+      width: 60px;
+    }
+    .sel-yr {
+      width: 68px;
+    }
+    .sel-extra {
+      width: 96px;
+    }
+    .sel-other {
+      width: 110px;
+    }
+    .full {
+      width: 98%;
+    }
+    .disabled-note {
+      color: #888;
+      font-size: 10px;
+      margin-left: 2px;
+    }
+    .warn-line {
+      margin-top: 5px;
+      color: #d4582c;
+      font-weight: bold;
+      font-size: 11px;
+    }
+    .rule-line {
+      border-top: 1px dotted #bdb7a8;
+      margin-top: 5px;
+      padding-top: 5px;
+      color: #555;
+    }
+    .error-box {
+      border: 1px solid #d8cfc0;
+      background: #f7f4ec;
+      padding: 5px 6px;
+      color: #9b4b21;
+      margin-bottom: 3px;
+      font-size: 11px;
+    }
+    .card-selector {
+      border: 1px solid #c5bfae;
+      background: #f5f3ea;
+      border-radius: 3px;
+      padding: 5px;
+      font-size: 11px;
+    }
+    .card-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 4px;
+    }
+    .card-table td {
+      width: 25%;
+      padding: 2px 1px;
+      white-space: nowrap;
+      vertical-align: middle;
+      font-size: 11px;
+      letter-spacing: -0.4px;
+    }
+    .terms {
+      border: 1px solid #c5bfae;
+      background: #f5f3ea;
+      padding: 5px 6px;
+      border-radius: 3px;
+    }
+    .terms .all {
+      font-weight: bold;
+      margin-bottom: 3px;
+    }
+    .terms .sub {
+      margin-left: 10px;
+      line-height: 1.5;
+      color: #333;
+      font-size: 11px;
+      letter-spacing: -0.3px;
+    }
+    .status {
+      display: none;
+      margin-top: 5px;
+      border: 1px solid #c5bfae;
+      background: #f8f7f1;
+      padding: 5px 7px;
+      border-radius: 3px;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .status .ok {
+      color: #1a7f37;
+      font-weight: bold;
+    }
+    .status .fail {
+      color: #c0392b;
+      font-weight: bold;
+    }
+    .status .cancel {
+      color: #9c6b00;
+      font-weight: bold;
+    }
+    .view-panel {
+      display: none;
+    }
+    .notice-box {
+      border: 1px solid #c5bfae;
+      background: #f8f7f1;
+      padding: 7px;
+      border-radius: 3px;
+      margin-bottom: 5px;
+    }
+    .notice-title {
+      font-weight: bold;
+      color: #4a4a4a;
+    }
+    .receipt {
+      border: 1px solid #c5bfae;
+      background: #fffdf6;
+      padding: 7px;
+      border-radius: 3px;
+      line-height: 1.6;
+      font-size: 11px;
+    }
+    .receipt .headline {
+      color: #9b4b21;
+      font-weight: bold;
+      margin-bottom: 4px;
+      font-size: 12px;
+    }
+    .receipt .dotted {
+      border-top: 1px dotted #bdb7a8;
+      margin: 4px 0;
+    }
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .summary-table td {
+      padding: 2px 0;
+      font-size: 11px;
+    }
+    .summary-table td.val {
+      text-align: right;
+      font-weight: bold;
+    }
+    .em-red {
+      color: #d4582c;
+    }
+    .info-icon {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      line-height: 13px;
+      text-align: center;
+      border: 1px solid #b9b09b;
+      border-radius: 50%;
+      background: #f8f5ea;
+      color: #666;
+      font-size: 10px;
+      font-weight: bold;
+      margin-right: 3px;
+      vertical-align: middle;
+    }
+    .bottom-bar {
+      border-top: 1px solid #c9c6b7;
+      background: #e6e2d3;
+      padding: 2px 7px;
+      color: #333;
+      font-size: 10px;
+      height: 19px;
+      line-height: 14px;
+      box-sizing: border-box;
+    }
+    .bottom-bar table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .bottom-bar td {
+      padding: 0;
+      line-height: 14px;
+      vertical-align: middle;
+    }
+    .bottom-bar td.right {
+      text-align: right;
+    }
+    .ie-spacer {
+      height: 8px;
+      font-size: 0;
+      line-height: 0;
+    }
+    body.web-browser .ie-spacer {
+      display: none;
+    }
+  </style>
+</head>
+<body scroll="no">
+  <div class="window">
+    <div id="chargeView">
+      <div class="scroll-body" id="chargeScrollBody">
+        <table class="section-table">
+          <tr>
+            <td class="section-left"><span class="dot"></span>피망캐쉬 충전하기</td>
+            <td class="section-right">유효기간 · 마지막 이용일로부터 5년</td>
+          </tr>
+        </table>
+
+        <div class="box">
+          <table class="methods-table">
+            <tr>
+              <td><label><input type="radio" name="pm" value="mobile" checked="checked">휴대폰</label></td>
+              <td><label><input type="radio" name="pm" value="card">신용카드</label></td>
+              <td><label><input type="radio" name="pm" value="kt">KT 집전화</label></td>
+              <td><label><input type="radio" name="pm" value="bank">실시간 계좌이체</label></td>
+            </tr>
+            <tr>
+              <td><label><input type="radio" name="pm" value="gift">홈플러스 상품권</label></td>
+              <td><label><input type="radio" name="pm" value="point">신용카드 포인트</label></td>
+              <td><label><input type="radio" name="pm" value="other">다른 방법</label></td>
+              <td>
+                <select id="otherMethod" class="sel-other">
+                  <option value="PC방 현금결제">PC방 현금결제</option>
+                  <option value="무통장입금">무통장입금</option>
+                </select>
+              </td>
+            </tr>
+          </table>
+        </div>
+
+        <div class="box">
+          <table class="inline-table">
+            <tr>
+              <td style="width:66px;"><span class="label-chip"><span class="sq-dot"></span>충전금액</span></td>
+              <td>
+                <input id="amountInput" type="text" value="10,000" inputmode="numeric" class="amount-input"><span>원</span>
+                <button type="button" class="small-btn" id="amountReset" style="margin-left:3px;">다시선택</button>
+              </td>
+            </tr>
+            <tr>
+              <td></td>
+              <td style="padding-top:3px;">
+                <table class="inline-table">
+                  <tr>
+                    <td><span class="hint">충전금액 : <b id="amountPreview">10,000 원</b></span></td>
+                    <td style="text-align:right;"><span class="cash-badge">보유 : <span id="currentCashDisplay">__CASH_BALANCE_TEXT__</span> 원</span></td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </div>
+
+        <div class="pay-panel" id="methodPanel"></div>
+
+        <div class="ivory-strip">
+          <table class="ivory-table">
+            <tr>
+              <td><span class="info-icon">i</span><b>꼭 확인하세요!</b></td>
+              <td class="ivory-right">
+                <a href="https://m.pmang.com/policy/cash/20080624" target="_blank" rel="noopener noreferrer" style="color:#444;text-decoration:none;font-size:11px;">피망캐쉬 이용약관 보기</a>
+              </td>
+            </tr>
+          </table>
+        </div>
+
+        <div class="terms">
+          <div class="all"><label><input type="checkbox" id="agreeAll">전체약관동의</label></div>
+          <div class="sub">
+            <div><label><input type="checkbox" class="agreeItem">전기통신사업법에 의거한 통신과금 이용약관에 동의합니다.</label></div>
+            <div><label><input type="checkbox" class="agreeItem">제3자 개인(신용)정보수집/이용에 동의합니다.</label></div>
+            <div><label><input type="checkbox" class="agreeItem">제3자 개인(신용)정보제공/위탁에 동의합니다.</label></div>
+          </div>
+        </div>
+
+        <div class="status" id="statusBox"></div>
+      </div>
+
+      <div class="action-footer">
+        <button type="button" class="btn" id="btnCharge">충전</button>
+        <button type="button" class="btn" id="btnCancel">취소</button>
+        <button type="button" class="btn" id="btnClose">닫기</button>
+      </div>
+    </div>
+
+    <div class="view-panel" id="successView">
+      <div class="scroll-body">
+        <table class="section-table">
+          <tr>
+            <td class="section-left"><span class="dot"></span>피망캐쉬 충전하기</td>
+            <td class="section-right"></td>
+          </tr>
+        </table>
+        <div class="notice-box">
+          <div class="notice-title"><span class="dot"></span>감사합니다. 결제가 성공적으로 완료되었습니다.</div>
+        </div>
+        <div class="receipt" id="receiptBox"></div>
+        <div class="box" style="margin-top:5px;">
+          <table class="methods-table">
+            <tr>
+              <td><label><input type="radio" name="successPm" value="mobile">휴대폰</label></td>
+              <td><label><input type="radio" name="successPm" value="card">신용카드</label></td>
+              <td><label><input type="radio" name="successPm" value="kt">KT 집전화</label></td>
+              <td><label><input type="radio" name="successPm" value="bank">실시간 계좌이체</label></td>
+            </tr>
+            <tr>
+              <td><label><input type="radio" name="successPm" value="gift">홈플러스 상품권</label></td>
+              <td><label><input type="radio" name="successPm" value="point">신용카드 포인트</label></td>
+              <td><label><input type="radio" name="successPm" value="other" checked="checked">다른 방법</label></td>
+              <td>
+                <select id="successOtherMethod" class="sel-other">
+                  <option value="PC방 현금결제">PC방 현금결제</option>
+                  <option value="무통장입금">무통장입금</option>
+                </select>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      <div class="action-footer">
+        <button type="button" class="btn" id="btnConfirmSuccess">확인</button>
+        <button type="button" class="btn" id="btnCloseSuccess">창 닫기</button>
+      </div>
+    </div>
+
+    <div class="view-panel" id="cashReceiptManageView">
+      <div class="scroll-body">
+        <table class="section-table">
+          <tr>
+            <td class="section-left"><span class="dot"></span>현금영수증 발급정보 관리</td>
+            <td class="section-right"></td>
+          </tr>
+        </table>
+        <div class="box">
+          <div style="font-weight:bold;">
+            <span class="sq-dot"></span>현금영수증 발급정보
+            <span class="subtle">발급받을 정보를 입력해 주세요.</span>
+          </div>
+          <table class="form-table" style="margin-top:5px;">
+            <tr>
+              <td class="row-label" style="width:84px;">발급정보 입력</td>
+              <td><input id="cashReceiptInput" type="text" placeholder="휴대폰번호 또는 카드번호 (- 없이 입력)" class="full"></td>
+            </tr>
+          </table>
+        </div>
+        <div class="ivory-strip" style="margin-top:5px;font-size:11px;">
+          <label><input type="checkbox" id="cashReceiptAgree">현금영수증 소득공제를 위해 본 거래정보를 국세청에 통보함에 동의합니다.</label>
+        </div>
+        <div class="ivory-strip">
+          <table class="ivory-table">
+            <tr>
+              <td><span class="info-icon">i</span><b>꼭 확인하세요!</b></td>
+              <td class="ivory-right">
+                <a href="https://m.pmang.com/policy/cash/20080624" target="_blank" rel="noopener noreferrer" style="color:#444;text-decoration:none;font-size:11px;">피망캐쉬 이용약관 보기</a>
+              </td>
+            </tr>
+          </table>
+        </div>
+        <div class="box" style="line-height:1.45;color:#555;font-size:11px;">
+          * 현금영수증의 발급은 국세청에서 담당하며, 최종적인 발급 여부 결정이나 발급정보 관리는 국세청에서 담당합니다.<br>
+          * 현금영수증은 익월 이후부터 국세청 홈페이지에서 조회 가능합니다.<br>
+          * 현금영수증 홈페이지 : <span style="color:#1f6fb2;">http://www.taxsave.go.kr</span><br>
+          * 국세청 홈페이지 : <span style="color:#1f6fb2;">http://nts.go.kr</span><br>
+          * 이후 결제에 대한 현금영수증 위 정보로 자동발급 됩니다.
+        </div>
+      </div>
+      <div class="action-footer">
+        <button type="button" class="btn" id="btnCashReceiptSubmit">확인</button>
+        <button type="button" class="btn" id="btnCashReceiptCancel">취소</button>
+      </div>
+    </div>
+
+    <div class="view-panel" id="cashReceiptDoneView">
+      <div class="scroll-body">
+        <table class="section-table">
+          <tr>
+            <td class="section-left"><span class="dot"></span>현금영수증 관리</td>
+            <td class="section-right"></td>
+          </tr>
+        </table>
+        <div class="notice-box">
+          <div class="notice-title"><span class="dot"></span>감사합니다. 현금영수증 발급 신청이 성공적으로 완료되었습니다.</div>
+        </div>
+        <div class="box">
+          <div style="font-weight:bold;">
+            <span class="sq-dot"></span>현금영수증 발급정보
+            <span class="subtle">회원님께 등록된 발급정보 입니다.</span>
+          </div>
+          <table class="form-table" style="margin-top:5px;">
+            <tr>
+              <td class="row-label" style="width:112px;">현재 등록된 발급정보</td>
+              <td><div id="cashReceiptMasked" style="color:#888;">12345*****</div></td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      <div class="action-footer">
+        <button type="button" class="btn" id="btnCashReceiptDoneConfirm">확인</button>
+      </div>
+    </div>
+
+    <div class="bottom-bar">
+      <table>
+        <tr>
+          <td>완료</td>
+          <td class="right">인터넷 · 100%</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+  <div class="ie-spacer"></div>
+
+<script type="text/javascript">
+(function () {
+  var defaultAccountId = __ACCOUNT_ID__;
+  var currentCash = __CASH_BALANCE_NUM__;
+  var lastChargeResult = null;
+  var isSubmitting = false;
+
+  var ua = navigator.userAgent || '';
+  var isEmbeddedIe = (ua.indexOf('MSIE') !== -1 || ua.indexOf('Trident') !== -1);
+  if (!isEmbeddedIe && document.body) {
+    document.body.className = 'web-browser';
+  }
+
+  var cardCompanies2008 = [
+    '신한', 'BC', '삼성', '현대', '롯데', '국민', '농협중앙회', '하나', '하나(외환)', '우리', '씨티'
+  ];
+  var pointCardCompanies = [
+    'BC카드', '국민카드', '신한카드', '삼성카드', '현대카드', '롯데카드',
+    '우리카드', '하나카드', '외환카드', 'NH카드', '씨티카드'
+  ];
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function addEvent(el, ev, fn) {
+    if (!el) return;
+    if (el.addEventListener) {
+      el.addEventListener(ev, fn, false);
+    } else if (el.attachEvent) {
+      el.attachEvent('on' + ev, fn);
+    }
+  }
+
+  function onlyDigits(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/[^\d]/g, '');
+  }
+
+  function fmt(n) {
+    var num = parseInt(n, 10);
+    if (isNaN(num)) num = 0;
+    var sign = num < 0 ? '-' : '';
+    var s = String(Math.abs(num));
+    return sign + s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function escHtml(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getRadiosByName(name) {
+    var all = document.getElementsByName(name);
+    var list = [];
+    for (var i = 0; i < all.length; i++) {
+      list.push(all[i]);
+    }
+    return list;
+  }
+
+  function getAgreeItems() {
+    var inputs = document.getElementsByTagName('input');
+    var list = [];
+    for (var i = 0; i < inputs.length; i++) {
+      if ((' ' + inputs[i].className + ' ').indexOf(' agreeItem ') !== -1) {
+        list.push(inputs[i]);
+      }
+    }
+    return list;
+  }
+
+  function getByClassIn(root, cls) {
+    var inputs = root.getElementsByTagName('input');
+    var list = [];
+    for (var i = 0; i < inputs.length; i++) {
+      if ((' ' + inputs[i].className + ' ').indexOf(' ' + cls + ' ') !== -1) {
+        list.push(inputs[i]);
+      }
+    }
+    return list;
+  }
+
+  var amountInput = byId('amountInput');
+  var amountPreview = byId('amountPreview');
+  var amountReset = byId('amountReset');
+  var currentCashDisplay = byId('currentCashDisplay');
+  var methodPanel = byId('methodPanel');
+  var statusBox = byId('statusBox');
+  var chargeScrollBody = byId('chargeScrollBody');
+  var btnCharge = byId('btnCharge');
+  var btnCancel = byId('btnCancel');
+  var btnClose = byId('btnClose');
+  var otherMethod = byId('otherMethod');
+
+  var chargeView = byId('chargeView');
+  var successView = byId('successView');
+  var receiptBox = byId('receiptBox');
+  var btnConfirmSuccess = byId('btnConfirmSuccess');
+  var btnCloseSuccess = byId('btnCloseSuccess');
+
+  var cashReceiptManageView = byId('cashReceiptManageView');
+  var cashReceiptDoneView = byId('cashReceiptDoneView');
+  var btnCashReceiptSubmit = byId('btnCashReceiptSubmit');
+  var btnCashReceiptCancel = byId('btnCashReceiptCancel');
+  var btnCashReceiptDoneConfirm = byId('btnCashReceiptDoneConfirm');
+  var cashReceiptInput = byId('cashReceiptInput');
+  var cashReceiptAgree = byId('cashReceiptAgree');
+  var cashReceiptMasked = byId('cashReceiptMasked');
+
+  var agreeAll = byId('agreeAll');
+  var agreeItems = getAgreeItems();
+
+  function showStatus(htmlText) {
+    if (!statusBox) return;
+    statusBox.style.display = 'block';
+    statusBox.innerHTML = htmlText;
+    if (chargeScrollBody) {
+      chargeScrollBody.scrollTop = chargeScrollBody.scrollHeight;
+    }
+  }
+
+  function hideStatus() {
+    if (!statusBox) return;
+    statusBox.style.display = 'none';
+    statusBox.innerHTML = '';
+  }
+
+  function updateCurrentCashDisplay(cashVal) {
+    currentCash = parseInt(cashVal, 10) || 0;
+    if (currentCashDisplay) {
+      currentCashDisplay.innerHTML = fmt(currentCash);
+    }
+  }
+
+  function closeBillingWindow() {
+    if (isEmbeddedIe) {
+      window.location.href = 'http://pmang.window.close';
+      return;
+    }
+    window.close();
+    showStatus('<span class="ok">충전이 완료되었습니다. 이 브라우저 탭을 닫아주세요.</span>');
+  }
+
+  function formatAmountInput() {
+    if (!amountInput) return;
+    var d = onlyDigits(amountInput.value);
+    var formatted = d ? fmt(d) : '';
+    if (amountInput.value !== formatted) {
+      amountInput.value = formatted;
+    }
+    if (amountPreview) {
+      amountPreview.innerHTML = (d ? fmt(d) : '0') + ' 원';
+    }
+  }
+
+  function currentMethod() {
+    var radios = getRadiosByName('pm');
+    for (var i = 0; i < radios.length; i++) {
+      if (radios[i].checked) return radios[i].value;
+    }
+    return 'mobile';
+  }
+
+  function getMethodName() {
+    var m = currentMethod();
+    var map = {
+      mobile: '휴대폰',
+      card: '신용카드',
+      kt: 'KT 집전화',
+      bank: '실시간 계좌이체',
+      gift: '홈플러스 상품권',
+      point: '신용카드 포인트',
+      other: '다른 방법'
+    };
+    if (m === 'other') {
+      return '다른 방법(' + (otherMethod ? otherMethod.value : '') + ')';
+    }
+    return map[m] || m;
+  }
+
+  function showChargeView() {
+    if (chargeView) chargeView.style.display = 'block';
+    if (successView) successView.style.display = 'none';
+    if (cashReceiptManageView) cashReceiptManageView.style.display = 'none';
+    if (cashReceiptDoneView) cashReceiptDoneView.style.display = 'none';
+    if (chargeScrollBody) chargeScrollBody.scrollTop = 0;
+  }
+
+  function showSuccessView() {
+    if (chargeView) chargeView.style.display = 'none';
+    if (successView) successView.style.display = 'block';
+    if (cashReceiptManageView) cashReceiptManageView.style.display = 'none';
+    if (cashReceiptDoneView) cashReceiptDoneView.style.display = 'none';
+
+    var cur = currentMethod();
+    var radios = getRadiosByName('successPm');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].checked = (radios[i].value === cur);
+    }
+    var successOther = byId('successOtherMethod');
+    if (successOther && cur === 'other' && otherMethod) {
+      successOther.value = otherMethod.value;
+    }
+  }
+
+  function randomMaskedReceiptInfo(src) {
+    var digits = onlyDigits(src);
+    var random10 = String(Math.floor(Math.random() * 9000000000) + 1000000000);
+    var base = digits || random10;
+    while (base.length < 10) {
+      base += '0';
+    }
+    return base.slice(0, 5) + '*****';
+  }
+
+  function buildMonthOptions() {
+    var out = '';
+    for (var i = 1; i <= 12; i++) {
+      out += '<option>' + pad2(i) + '</option>';
+    }
+    return out;
+  }
+
+  function buildYearOptions() {
+    var out = '';
+    for (var i = 0; i < 10; i++) {
+      out += '<option>' + (2025 + i) + '</option>';
+    }
+    return out;
+  }
+
+  function buildCardCompanyRows() {
+    var out = '';
+    for (var row = 0; row < 3; row++) {
+      out += '<tr>';
+      for (var col = 0; col < 4; col++) {
+        var idx = row * 4 + col;
+        if (idx < cardCompanies2008.length) {
+          var checkedAttr = idx === 0 ? ' checked="checked"' : '';
+          out += '<td><label><input type="radio" name="cardComp"' + checkedAttr + '>' + cardCompanies2008[idx] + '</label></td>';
+        } else {
+          out += '<td style="text-align:right;"><select class="sel-extra"><option>그외의 카드</option></select></td>';
+        }
+      }
+      out += '</tr>';
+    }
+    return out;
+  }
+
+  function buildPointCardOptions() {
+    var out = '';
+    for (var i = 0; i < pointCardCompanies.length; i++) {
+      out += '<option>' + pointCardCompanies[i] + '</option>';
+    }
+    return out;
+  }
+
+  function bindNumericInput(el) {
+    if (!el) return;
+    function clean() {
+      var cleaned = el.value.replace(/[^\d]/g, '');
+      if (el.value !== cleaned) el.value = cleaned;
+    }
+    addEvent(el, 'input', clean);
+    addEvent(el, 'keyup', clean);
+  }
+
+  function bindCardGroups(cls) {
+    var arr = getByClassIn(methodPanel, cls);
+    for (var i = 0; i < arr.length; i++) {
+      (function (el, idx) {
+        el.placeholder = '0000';
+        function onInput() {
+          var cleaned = el.value.replace(/[^\d]/g, '');
+          if (el.value !== cleaned) el.value = cleaned;
+          if (el.value.length >= (el.maxLength || 4) && arr[idx + 1]) {
+            arr[idx + 1].focus();
+          }
+        }
+        addEvent(el, 'input', onInput);
+        addEvent(el, 'keyup', onInput);
+        addEvent(el, 'keydown', function (e) {
+          var ev = e || window.event;
+          var keyCode = ev.keyCode || ev.which;
+          if (keyCode === 8 && !el.value && arr[idx - 1]) {
+            arr[idx - 1].focus();
+          }
+        });
+        addEvent(el, 'paste', function (e) {
+          var ev = e || window.event;
+          var cb = ev.clipboardData || window.clipboardData;
+          if (!cb) return;
+          var text = cb.getData('text') || cb.getData('Text') || '';
+          var d = onlyDigits(text);
+          if (d.length >= 16) {
+            if (ev.preventDefault) ev.preventDefault();
+            else ev.returnValue = false;
+            for (var k = 0; k < 4; k++) {
+              if (arr[k]) arr[k].value = d.slice(k * 4, (k + 1) * 4);
+            }
+            if (arr[3]) arr[3].focus();
+          }
+        });
+      })(arr[i], i);
+    }
+  }
+
+  function bindPair(idA, idB) {
+    var x = byId(idA);
+    var y = byId(idB);
+    if (!x || !y) return;
+    x.placeholder = '0000';
+    y.placeholder = '0000';
+    function onX() {
+      var cleaned = x.value.replace(/[^\d]/g, '');
+      if (x.value !== cleaned) x.value = cleaned;
+      if (x.value.length >= (x.maxLength || 4)) y.focus();
+    }
+    addEvent(x, 'input', onX);
+    addEvent(x, 'keyup', onX);
+    bindNumericInput(y);
+    addEvent(y, 'keydown', function (e) {
+      var ev = e || window.event;
+      var keyCode = ev.keyCode || ev.which;
+      if (keyCode === 8 && !y.value) x.focus();
+    });
+  }
+
+  function bindInputs() {
+    var numIds = ['mobile2', 'mobile3', 'cardCvc', 'pointCvc', 'kt2', 'kt3'];
+    for (var i = 0; i < numIds.length; i++) {
+      bindNumericInput(byId(numIds[i]));
+    }
+    bindCardGroups('card-num');
+    bindCardGroups('point-card');
+    bindPair('mobile2', 'mobile3');
+    bindPair('kt2', 'kt3');
+
+    var giftNo = byId('giftNo');
+    if (giftNo) {
+      function cleanGift() {
+        var cleaned = giftNo.value.replace(/[^\da-zA-Z-]/g, '');
+        if (giftNo.value !== cleaned) giftNo.value = cleaned;
+      }
+      addEvent(giftNo, 'input', cleanGift);
+      addEvent(giftNo, 'keyup', cleanGift);
+    }
+  }
+
+  function renderMethodPanel() {
+    if (!methodPanel) return;
+    var m = currentMethod();
+    var otherVal = otherMethod ? otherMethod.value : '';
+
+    var h = '';
+    if (m === 'mobile') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>휴대폰 정보</div>' +
+        '<div class="pay-body">' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">휴대폰번호</td><td class="field-row">' +
+              '<select class="sel-md"><option>SKT</option><option>KT</option><option>LGT</option></select>-' +
+              '<select class="sel-md"><option>010</option><option>011</option><option>016</option><option>017</option><option>018</option><option>019</option></select>-' +
+              '<input id="mobile2" type="text" class="mini" maxlength="4" placeholder="0000">-' +
+              '<input id="mobile3" type="text" class="mini" maxlength="4" placeholder="0000">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">결제방법</td><td class="field-row">' +
+              '<label><input type="radio" name="mobilePayType" checked="checked"> 일반결제</label>&nbsp;&nbsp;' +
+              '<label><input type="radio" name="mobilePayType"> 비밀번호 사용</label>' +
+            '</td></tr>' +
+            '<tr><td class="row-label">주민번호앞7자리</td><td class="field-row">' +
+              '<input type="text" class="mid" disabled="disabled">-<input type="text" class="micro" disabled="disabled"> ******' +
+              '<span class="disabled-note">(비활성화)</span>' +
+            '</td></tr>' +
+            '<tr><td class="row-label">인증번호(6자리)</td><td class="field-row">' +
+              '<input type="text" class="mid" disabled="disabled"> ' +
+              '<button type="button" class="small-btn" disabled="disabled">인증번호받기</button>' +
+              '<span class="disabled-note">(비활성화)</span>' +
+            '</td></tr>' +
+          '</table>' +
+          '<div class="warn-line">[충전] 버튼을 누르시면 충전이 완료됩니다.</div>' +
+        '</div>';
+    } else if (m === 'card') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>카드선택</div>' +
+        '<div class="pay-body">' +
+          '<div class="card-selector">' +
+            '<div>신용카드를 선택하시고 충전버튼을 눌러주세요<br>충전이 완료되면 결제한 카드사 정보가 저장됩니다.</div>' +
+            '<table class="card-table">' + buildCardCompanyRows() + '</table>' +
+          '</div>' +
+          '<div style="height:5px;"></div>' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">신용카드번호</td><td class="field-row">' +
+              '<input type="text" class="mini card-num" maxlength="4">-' +
+              '<input type="text" class="mini card-num" maxlength="4">-' +
+              '<input type="text" class="mini card-num" maxlength="4">-' +
+              '<input type="text" class="mini card-num" maxlength="4">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">CVC</td><td class="field-row">' +
+              '<input id="cardCvc" type="text" class="micro" maxlength="3">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">유효기간</td><td class="field-row">' +
+              '<select class="sel-sm">' + buildMonthOptions() + '</select> / ' +
+              '<select class="sel-yr">' + buildYearOptions() + '</select>' +
+            '</td></tr>' +
+          '</table>' +
+        '</div>';
+    } else if (m === 'gift') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>홈플러스 상품권 정보</div>' +
+        '<div class="pay-body">' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">상품권 번호</td><td class="field-row">' +
+              '<input id="giftNo" type="text" class="wide" placeholder="예) ABCD12345678">' +
+            '</td></tr>' +
+          '</table>' +
+          '<div class="warn-line">[충전] 버튼을 누르시면 충전이 완료됩니다.</div>' +
+        '</div>';
+    } else if (m === 'point') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>신용카드 포인트 정보</div>' +
+        '<div class="pay-body">' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">카드사</td><td class="field-row">' +
+              '<select class="wide">' + buildPointCardOptions() + '</select>' +
+            '</td></tr>' +
+            '<tr><td class="row-label">카드번호</td><td class="field-row">' +
+              '<input type="text" class="mini point-card" maxlength="4">-' +
+              '<input type="text" class="mini point-card" maxlength="4">-' +
+              '<input type="text" class="mini point-card" maxlength="4">-' +
+              '<input type="text" class="mini point-card" maxlength="4">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">CVC</td><td class="field-row">' +
+              '<input id="pointCvc" type="text" class="micro" maxlength="3">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">유효기간</td><td class="field-row">' +
+              '<select class="sel-sm">' + buildMonthOptions() + '</select> / ' +
+              '<select class="sel-yr">' + buildYearOptions() + '</select>' +
+            '</td></tr>' +
+          '</table>' +
+        '</div>';
+    } else if (m === 'kt') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>KT 집전화 정보</div>' +
+        '<div class="pay-body">' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">전화번호</td><td class="field-row">' +
+              '<select class="sel-md"><option>070</option><option>02</option><option>031</option><option>032</option><option>051</option><option>053</option><option>062</option></select>-' +
+              '<input id="kt2" type="text" class="mini" maxlength="4" placeholder="0000">-' +
+              '<input id="kt3" type="text" class="mini" maxlength="4" placeholder="0000">' +
+            '</td></tr>' +
+            '<tr><td class="row-label">안내</td><td class="field-row">' +
+              '<span class="disabled-note">ARS 결제는 다음 달의 통신비 청구요금과 합산되어 부과됩니다.</span>' +
+            '</td></tr>' +
+          '</table>' +
+        '</div>';
+    } else if (m === 'bank') {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>실시간 계좌이체</div>' +
+        '<div class="pay-body">' +
+          '<div class="error-box">지금은 실시간 계좌이체 서비스를 사용하실 수 없습니다.</div>' +
+          '<div class="error-box">자세한 내용은 피망 고객센터 (1600-8870)으로 문의해주시기 바랍니다.</div>' +
+        '</div>';
+    } else if (otherVal.indexOf('PC방') !== -1) {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>PC방 현금결제</div>' +
+        '<div class="pay-body" style="color:#555;">' +
+          'PC방에서 누구나 결제 수단에 구애 없이 현금 결제로 캐쉬를 즉시 충전할 수 있는 결제 서비스입니다.' +
+          '<div class="rule-line">' +
+            '[충전]버튼을 클릭하신 후 [PC방 현금결제]화면에서 <b>충전요청 금액</b>을 PC방 카운터에 현금으로 지불하세요.<br>' +
+            '충전 요청 금액을 PC방 카운터에 지불해야만 결제가 진행됩니다.' +
+          '</div>' +
+          '<div class="warn-line">결제가 진행되는 동안 새로고침을 하거나 결제창을 닫지 마세요.</div>' +
+        '</div>';
+    } else {
+      h = '' +
+        '<div class="pay-head"><span class="sq-dot"></span>무통장입금</div>' +
+        '<div class="pay-body">' +
+          '<table class="form-table">' +
+            '<tr><td class="row-label">입금은행</td><td class="field-row">' +
+              '<select class="wide"><option>국민은행</option><option>신한은행</option><option>우리은행</option><option>농협은행</option><option>하나은행</option></select>' +
+            '</td></tr>' +
+          '</table>' +
+          '<div class="warn-line">[충전] 버튼을 누르시면 충전이 완료됩니다.</div>' +
+        '</div>';
+    }
+
+    methodPanel.innerHTML = h;
+    bindInputs();
+  }
+
+  function allTermsAgreed() {
+    for (var i = 0; i < agreeItems.length; i++) {
+      if (!agreeItems[i].checked) return false;
+    }
+    return true;
+  }
+
+  function validate() {
+    var amt = parseInt(onlyDigits(amountInput ? amountInput.value : ''), 10) || 0;
+    if (!amt || amt <= 0) return '충전금액을 입력해 주세요.';
+    if (!allTermsAgreed()) return '필수 확인/약관 동의를 완료해 주세요.';
+    if (currentMethod() === 'bank') return '실시간 계좌이체는 현재 사용할 수 없습니다.';
+    return '';
+  }
+
+  function createXhr() {
+    if (window.XMLHttpRequest) return new XMLHttpRequest();
+    try { return new ActiveXObject('Msxml2.XMLHTTP'); } catch (e1) {}
+    try { return new ActiveXObject('Microsoft.XMLHTTP'); } catch (e2) {}
+    return null;
+  }
+
+  function parseJsonSafe(text) {
+    if (!text) return {};
+    try {
+      if (window.JSON && window.JSON.parse) {
+        return window.JSON.parse(text);
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function requestChargeToServer(amount, onSuccess, onError) {
+    var xhr = createXhr();
+    if (!xhr) {
+      onError('SERVER_ERROR');
+      return;
+    }
+    xhr.open('POST', '/billing/charge', true);
+    xhr.setRequestHeader('Content-Type', 'application/json; charset=UTF-8');
+    var bodyStr = JSON.stringify({
+      amount: amount,
+      accountId: defaultAccountId
+    });
+
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var data = parseJsonSafe(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+        onSuccess(data);
+      } else {
+        var detail = (data && data.detail) ? String(data.detail) : 'CHARGE_FAILED';
+        onError(detail);
+      }
+    };
+    xhr.onerror = function () {
+      onError('SERVER_ERROR');
+    };
+    xhr.send(bodyStr);
+  }
+
+  function finish() {
+    var amountFromInput = parseInt(onlyDigits(amountInput ? amountInput.value : ''), 10) || 0;
+    var beforeCash = (lastChargeResult && typeof lastChargeResult.beforeCash === 'number') ? lastChargeResult.beforeCash : currentCash;
+    var charged = (lastChargeResult && typeof lastChargeResult.charged === 'number') ? lastChargeResult.charged : amountFromInput;
+    var afterCash = (lastChargeResult && typeof lastChargeResult.afterCash === 'number') ? lastChargeResult.afterCash : (beforeCash + charged);
+    var displayName = (lastChargeResult && lastChargeResult.characterName) ? lastChargeResult.characterName : '회원';
+
+    receiptBox.innerHTML = '' +
+      '<div class="headline">· ' + escHtml(displayName) + ' 님의 충전내역 입니다.</div>' +
+      '<div class="dotted"></div>' +
+      '<table class="summary-table">' +
+        '<tr><td>· 이전 보유금액</td><td class="val">' + fmt(beforeCash) + ' 원</td></tr>' +
+        '<tr><td class="em-red">· 충전한 금액</td><td class="val em-red">' + fmt(charged) + ' 원</td></tr>' +
+        '<tr><td>· 현재 보유금액</td><td class="val">' + fmt(afterCash) + ' 원</td></tr>' +
+      '</table>' +
+      '<div class="dotted"></div>' +
+      '<div>· 결제정보가 저장 되었습니다. <button class="small-btn" type="button" id="btnManagePayInfo">결제정보 관리</button></div>' +
+      '<div>· 현금영수증 발급정보 관리 <button class="small-btn" type="button" id="btnOpenCashReceipt">현금영수증발급정보 관리</button></div>' +
+      '<div>· 계속 충전을 원하시면 아래 충전방법을 선택해 주세요.</div>';
+    showSuccessView();
+
+    setTimeout(function () {
+      var btnPayInfo = byId('btnManagePayInfo');
+      if (btnPayInfo) {
+        addEvent(btnPayInfo, 'click', function () {
+          alert('결제정보가 저장되어 있습니다.');
+        });
+      }
+      var btnReceipt = byId('btnOpenCashReceipt');
+      if (btnReceipt) {
+        addEvent(btnReceipt, 'click', function () {
+          if (successView) successView.style.display = 'none';
+          if (cashReceiptManageView) cashReceiptManageView.style.display = 'block';
+          if (cashReceiptDoneView) cashReceiptDoneView.style.display = 'none';
+        });
+      }
+    }, 0);
+  }
+
+  addEvent(amountInput, 'input', formatAmountInput);
+  addEvent(amountInput, 'keyup', formatAmountInput);
+  addEvent(amountReset, 'click', function () {
+    if (amountInput) amountInput.value = '10,000';
+    formatAmountInput();
+  });
+  formatAmountInput();
+
+  addEvent(agreeAll, 'click', function () {
+    for (var i = 0; i < agreeItems.length; i++) {
+      agreeItems[i].checked = !!agreeAll.checked;
+    }
+  });
+  for (var ai = 0; ai < agreeItems.length; ai++) {
+    addEvent(agreeItems[ai], 'click', function () {
+      if (agreeAll) agreeAll.checked = allTermsAgreed();
+    });
+  }
+
+  var pmRadios = getRadiosByName('pm');
+  for (var pi = 0; pi < pmRadios.length; pi++) {
+    addEvent(pmRadios[pi], 'click', renderMethodPanel);
+    addEvent(pmRadios[pi], 'change', renderMethodPanel);
+  }
+  addEvent(otherMethod, 'change', renderMethodPanel);
+
+  addEvent(cashReceiptInput, 'input', function () {
+    cashReceiptInput.value = cashReceiptInput.value.replace(/[^\da-zA-Z]/g, '');
+  });
+  addEvent(cashReceiptInput, 'keyup', function () {
+    cashReceiptInput.value = cashReceiptInput.value.replace(/[^\da-zA-Z]/g, '');
+  });
+  addEvent(btnCashReceiptSubmit, 'click', function () {
+    if (cashReceiptAgree && !cashReceiptAgree.checked) {
+      alert('현금영수증 발급정보 통보 동의가 필요합니다.');
+      return;
+    }
+    var masked = randomMaskedReceiptInfo(cashReceiptInput ? cashReceiptInput.value : '');
+    if (cashReceiptMasked) cashReceiptMasked.innerHTML = escHtml(masked);
+    if (cashReceiptManageView) cashReceiptManageView.style.display = 'none';
+    if (successView) successView.style.display = 'none';
+    if (cashReceiptDoneView) cashReceiptDoneView.style.display = 'block';
+  });
+  addEvent(btnCashReceiptCancel, 'click', showSuccessView);
+  addEvent(btnCashReceiptDoneConfirm, 'click', showSuccessView);
+
+  addEvent(btnCharge, 'click', function () {
+    if (isSubmitting) return;
+    var err = validate();
+    if (err) {
+      showStatus('<span class="fail">' + escHtml(err) + '</span>');
+      return;
+    }
+
+    var amount = parseInt(onlyDigits(amountInput ? amountInput.value : ''), 10) || 0;
+    if (!amount || amount <= 0) {
+      showStatus('<span class="fail">충전금액을 올바르게 입력해 주세요.</span>');
+      return;
+    }
+
+    isSubmitting = true;
+    showStatus(
+      '<div class="ok">[충전 요청 중...]</div>' +
+      '<div>- 결제수단: ' + escHtml(getMethodName()) + '</div>' +
+      '<div>- 충전요청금액: <b>' + fmt(amount) + '원</b></div>'
+    );
+
+    requestChargeToServer(
+      amount,
+      function (apiResult) {
+        isSubmitting = false;
+        lastChargeResult = {
+          characterName: apiResult.characterName,
+          charged: apiResult.charged,
+          beforeCash: apiResult.beforeCash,
+          afterCash: apiResult.afterCash
+        };
+        updateCurrentCashDisplay(apiResult.afterCash);
+        showStatus(
+          '<div class="ok">[충전 완료]</div>' +
+          '<div>- 충전금액: <b>' + fmt(apiResult.charged) + '원</b></div>' +
+          '<div>- 보유 캐쉬: ' + fmt(apiResult.beforeCash) + ' → ' + fmt(apiResult.afterCash) + '</div>'
+        );
+        setTimeout(finish, 180);
+      },
+      function (errCode) {
+        isSubmitting = false;
+        var msgMap = {
+          CHARACTER_NOT_FOUND: '로그인된 계정을 찾을 수 없습니다.',
+          INVALID_AMOUNT: '충전금액을 올바르게 입력해 주세요.',
+          DB_ERROR: 'DB 처리 중 오류가 발생했습니다.',
+          SERVER_ERROR: '서버 오류가 발생했습니다.',
+          UPDATE_FAILED: '캐쉬 충전에 실패했습니다.',
+          CHARGE_FAILED: '충전 요청에 실패했습니다.'
+        };
+        var msg = msgMap[errCode] || ('충전 실패: ' + escHtml(errCode));
+        showStatus('<span class="fail">' + msg + '</span>');
+      }
+    );
+  });
+
+  addEvent(btnCancel, 'click', function () {
+    showStatus('<span class="cancel">결제가 취소되었습니다.</span>');
+  });
+
+  addEvent(btnClose, 'click', closeBillingWindow);
+  addEvent(btnCloseSuccess, 'click', closeBillingWindow);
+
+  addEvent(btnConfirmSuccess, 'click', function () {
+    var sRadios = getRadiosByName('successPm');
+    var selectedSuccessPm = null;
+    for (var i = 0; i < sRadios.length; i++) {
+      if (sRadios[i].checked) {
+        selectedSuccessPm = sRadios[i].value;
+        break;
+      }
+    }
+    var successOther = byId('successOtherMethod');
+    if (selectedSuccessPm) {
+      var mRadios = getRadiosByName('pm');
+      for (var j = 0; j < mRadios.length; j++) {
+        mRadios[j].checked = (mRadios[j].value === selectedSuccessPm);
+      }
+      if (selectedSuccessPm === 'other' && successOther && otherMethod) {
+        otherMethod.value = successOther.value;
+      }
+      renderMethodPanel();
+    }
+    showChargeView();
+    hideStatus();
+  });
+
+  renderMethodPanel();
+  showChargeView();
+})();
+</script>
+</body>
+</html>
