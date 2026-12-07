@@ -250,6 +250,16 @@ class ChatHub:
 chatHub = ChatHub()
 
 
+def NotifyRelaxBonus(charId: int) -> bool:
+    if charId <= 0:
+        return False
+    session = chatHub.FindByCharId(charId)
+    if session is None:
+        return False
+    session.Send(BuildPcChatMsg(chatTypeSystem, "", "", "<휴식 보너스 경험치를 받았습니다.>"))
+    return True
+
+
 class ChatAgentSession:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.reader = reader
@@ -334,7 +344,7 @@ class ChatAgentSession:
         elif packetType == Packet.PqEnterChannel:
             self.OnEnterChannel(payload)
         elif packetType == Packet.PqLeaveChannel:
-            self.OnLeaveChannel(payload)
+            self.OnLeaveChannel()
         elif packetType == Packet.PcChatMsg:
             self.OnChatMsg(payload)
         elif packetType == Packet.PqTcpRelay:
@@ -376,7 +386,7 @@ class ChatAgentSession:
             chatHub.RegisterSession(self, self.channelId or defaultChatChannelId)
         self.fieldId = fieldId
         self.inField = True
-        self.Send(BuildPrEnterField(True, fieldId or 1))
+        self.Send(BuildPrEnterField(True, 0, 1))
         if not self.channelWelcomeSent:
             self.channelWelcomeSent = True
             self.Send(BuildPrEnterChannel(True, self.channelId or defaultChatChannelId))
@@ -391,7 +401,7 @@ class ChatAgentSession:
         self.Send(BuildPrEnterChannel(True, targetChannel))
         logger.debug("PqEnterChannel charId=%d channel=%d from %s", self.charId, targetChannel, self.peer)
 
-    def OnLeaveChannel(self, payload: bytes) -> None:
+    def OnLeaveChannel(self) -> None:
         chatHub.LeaveChannel(self)
 
     def OnChatMsg(self, payload: bytes) -> None:

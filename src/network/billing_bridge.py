@@ -26,6 +26,7 @@ eventChargeCash = "D5AA957D-79AB-41b9-9AB4-B304AC80428D"
 
 wmDestroy = 0x0002
 wmClose = 0x0010
+wmCopyGlobalData = 0x0049
 wmCopyData = 0x004A
 msgfltAllow = 1
 smtoAbortIfHung = 0x0002
@@ -231,6 +232,10 @@ if sys.platform == "win32":
     user32.PostQuitMessage.restype = None
     user32.IsWindow.argtypes = [wintypes.HWND]
     user32.IsWindow.restype = wintypes.BOOL
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 
     if hasattr(user32, "ChangeWindowMessageFilterEx"):
         user32.ChangeWindowMessageFilterEx.argtypes = [
@@ -318,6 +323,17 @@ class WindowsBillingBridge:
             self.readyEvent.set()
             return
 
+        existingHwnd = int(user32.FindWindowW(None, self.windowTitle) or 0)
+        if existingHwnd:
+            existingPid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(existingHwnd, ctypes.byref(existingPid))
+            logger.warning(
+                "BillingBridge duplicate window already exists hwnd=0x%X pid=%d title=%s (close old server/launcher first)",
+                existingHwnd,
+                int(existingPid.value),
+                self.windowTitle,
+            )
+
         hwnd = user32.CreateWindowExW(
             0,
             self.className,
@@ -333,16 +349,24 @@ class WindowsBillingBridge:
             None,
         )
         if not hwnd:
-            logger.warning("BillingBridge CreateWindowExW failed")
+            logger.warning("BillingBridge CreateWindowExW failed err=%d", int(ctypes.get_last_error()))
             user32.UnregisterClassW(self.className, self.hInstance)
             self.readyEvent.set()
             return
 
         self.hwnd = int(hwnd)
         if hasattr(user32, "ChangeWindowMessageFilterEx"):
+            user32.ChangeWindowMessageFilterEx(self.hwnd, wmCopyGlobalData, msgfltAllow, None)
             user32.ChangeWindowMessageFilterEx(self.hwnd, wmCopyData, msgfltAllow, None)
 
-        logger.debug("BillingBridge listening on hidden window hwnd=0x%X title=%s", self.hwnd, self.windowTitle)
+        if logger.isEnabledFor(logging.DEBUG):
+            resolvedHwnd = int(user32.FindWindowW(None, self.windowTitle) or 0)
+            logger.debug(
+                "BillingBridge ready hwnd=0x%X findWindow=0x%X match=%s",
+                self.hwnd,
+                resolvedHwnd,
+                resolvedHwnd == self.hwnd,
+            )
         self.readyEvent.set()
 
         msg = wintypes.MSG()
@@ -354,13 +378,16 @@ class WindowsBillingBridge:
         user32.UnregisterClassW(self.className, self.hInstance)
 
     def WndProc(self, hwnd: int, message: int, wParam: int, lParam: int) -> int:
-        if message == wmCopyData:
-            return self.OnCopyData(int(wParam), int(lParam))
-        if message == wmClose:
-            user32.DestroyWindow(hwnd)
-            return 0
-        if message == wmDestroy:
-            user32.PostQuitMessage(0)
+        try:
+            if message == wmCopyData:
+                return self.OnCopyData(int(wParam), int(lParam))
+            if message == wmClose:
+                user32.DestroyWindow(hwnd)
+                return 0
+            if message == wmDestroy:
+                user32.PostQuitMessage(0)
+                return 0
+        except Exception:
             return 0
         return int(user32.DefWindowProcW(hwnd, message, wParam, lParam))
 
@@ -373,7 +400,6 @@ class WindowsBillingBridge:
         rawBytes = ctypes.string_at(cds.lpData, min(int(cds.cbData), 4096))
         rawBytes = rawBytes.split(b"\x00", 1)[0]
         text = rawBytes.decode("mbcs", errors="replace").strip()
-        logger.debug("BillingBridge RECV WM_COPYDATA from=0x%X msg=%r", senderHwnd, text)
 
         if text == cmdQueryCash:
             threading.Thread(
@@ -399,16 +425,17 @@ class WindowsBillingBridge:
             ).start()
             return int(self.hwnd)
 
-        logger.debug("BillingBridge ignored unknown message=%r", text)
         return 0
 
-    def WaitForClientEvent(self, eventName: str, timeoutSec: float = 0.4) -> int:
+    def WaitForClientEvent(self, eventName: str, timeoutSec: float = 1.0) -> int:
         deadline = time.monotonic() + timeoutSec
         while time.monotonic() < deadline and not self.stopping:
             handle = kernel32.OpenEventW(eventModifyState, False, eventName)
             if handle:
+                ctypes.set_last_error(0)
                 return int(handle)
             time.sleep(0.005)
+        ctypes.set_last_error(0)
         return 0
 
     def SignalClientEvent(self, handle: int, eventName: str) -> None:
@@ -418,7 +445,10 @@ class WindowsBillingBridge:
             kernel32.CloseHandle(target)
 
     def SendCopyDataToClient(self, clientHwnd: int, payloadText: str, *, blocking: bool = False) -> bool:
-        if not clientHwnd or not self.hwnd or not user32.IsWindow(clientHwnd):
+        if not clientHwnd or not self.hwnd:
+            return False
+        if not user32.IsWindow(clientHwnd):
+            logger.warning("BillingBridge target client hwnd=0x%X is not a valid window", clientHwnd)
             return False
         encoded = EncodeAnsiMessage(payloadText)
         buf = ctypes.create_string_buffer(encoded, len(encoded))
@@ -427,6 +457,7 @@ class WindowsBillingBridge:
         cds.cbData = len(encoded)
         cds.lpData = ctypes.cast(buf, ctypes.c_void_p)
         if blocking:
+            ctypes.set_last_error(0)
             result = user32.SendMessageW(clientHwnd, wmCopyData, self.hwnd, ctypes.addressof(cds))
             if not result:
                 lastErr = int(ctypes.get_last_error())
@@ -436,8 +467,10 @@ class WindowsBillingBridge:
                         lastErr,
                         clientHwnd,
                     )
-            return bool(result)
+                    return False
+            return True
         outResult = ctypes.c_size_t(0)
+        ctypes.set_last_error(0)
         ok = user32.SendMessageTimeoutW(
             clientHwnd,
             wmCopyData,
@@ -456,41 +489,69 @@ class WindowsBillingBridge:
         return bool(ok)
 
     def DispatchQueryCash(self, clientHwnd: int) -> None:
-        handle = self.WaitForClientEvent(eventQueryCash)
-        time.sleep(0.015)
-        reply, accountId, balance = self.state.HandleQueryCash(clientHwnd=clientHwnd)
-        sent = self.SendCopyDataToClient(clientHwnd, reply)
-        self.SignalClientEvent(handle, eventQueryCash)
-        logger.info(
-            "BillingBridge QueryCash accountId=%d cash=%d sent=%s to hwnd=0x%X",
-            accountId,
-            balance,
-            sent,
-            clientHwnd,
-        )
+        handle = 0
+        signaled = False
+        try:
+            handle = self.WaitForClientEvent(eventQueryCash)
+            time.sleep(0.015)
+            reply, accountId, balance = self.state.HandleQueryCash(clientHwnd=clientHwnd)
+            sent = self.SendCopyDataToClient(clientHwnd, reply)
+            self.SignalClientEvent(handle, eventQueryCash)
+            signaled = True
+            logger.info(
+                "BillingBridge QueryCash accountId=%d cash=%d sent=%s to hwnd=0x%X",
+                accountId,
+                balance,
+                sent,
+                clientHwnd,
+            )
+        except Exception:
+            logger.exception("BillingBridge DispatchQueryCash failed hwnd=0x%X", clientHwnd)
+        finally:
+            if not signaled:
+                self.SignalClientEvent(handle, eventQueryCash)
 
     def DispatchBuyCash(self, clientHwnd: int, message: str) -> None:
-        handle = self.WaitForClientEvent(eventBuyCash)
-        time.sleep(0.015)
-        reply, ok, accountId, balance = self.state.HandleBuyCash(message, clientHwnd=clientHwnd)
-        sent = self.SendCopyDataToClient(clientHwnd, reply)
-        self.SignalClientEvent(handle, eventBuyCash)
-        logger.info(
-            "BillingBridge BuyCash ok=%s accountId=%d cash=%d sent=%s msg=%r",
-            ok,
-            accountId,
-            balance,
-            sent,
-            message,
-        )
+        handle = 0
+        signaled = False
+        try:
+            handle = self.WaitForClientEvent(eventBuyCash)
+            time.sleep(0.015)
+            reply, ok, accountId, balance = self.state.HandleBuyCash(message, clientHwnd=clientHwnd)
+            sent = self.SendCopyDataToClient(clientHwnd, reply)
+            self.SignalClientEvent(handle, eventBuyCash)
+            signaled = True
+            logger.info(
+                "BillingBridge BuyCash ok=%s accountId=%d cash=%d sent=%s msg=%r",
+                ok,
+                accountId,
+                balance,
+                sent,
+                message,
+            )
+        except Exception:
+            logger.exception("BillingBridge DispatchBuyCash failed hwnd=0x%X msg=%r", clientHwnd, message)
+        finally:
+            if not signaled:
+                self.SignalClientEvent(handle, eventBuyCash)
 
     def DispatchChargeCash(self, clientHwnd: int) -> None:
-        handle = self.WaitForClientEvent(eventChargeCash)
-        time.sleep(0.02)
-        url, accountId = self.state.BuildChargeUrl(clientHwnd=clientHwnd, httpPort=self.httpPort)
-        logger.info("BillingBridge ChargeCash accountId=%d url=%s hwnd=0x%X", accountId, url, clientHwnd)
-        self.SendCopyDataToClient(clientHwnd, url, blocking=True)
-        self.SignalClientEvent(handle, eventChargeCash)
+        handle = 0
+        signaled = False
+        try:
+            handle = self.WaitForClientEvent(eventChargeCash)
+            time.sleep(0.03)
+            url, accountId = self.state.BuildChargeUrl(clientHwnd=clientHwnd, httpPort=self.httpPort)
+            logger.info("BillingBridge ChargeCash accountId=%d url=%s hwnd=0x%X", accountId, url, clientHwnd)
+            sent = self.SendCopyDataToClient(clientHwnd, url, blocking=True)
+            self.SignalClientEvent(handle, eventChargeCash)
+            signaled = True
+            logger.info("BillingBridge ChargeCash done accountId=%d sent=%s hwnd=0x%X", accountId, sent, clientHwnd)
+        except Exception:
+            logger.exception("BillingBridge DispatchChargeCash failed hwnd=0x%X", clientHwnd)
+        finally:
+            if not signaled:
+                self.SignalClientEvent(handle, eventChargeCash)
 
 
 billingState = BillingState()

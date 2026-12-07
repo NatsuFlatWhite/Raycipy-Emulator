@@ -45,16 +45,17 @@ Created accounts are saved in `data/Raycity_db.json`.
   - Login handling
   - Character creation/deletion/selection
   - Vehicle purchase/list/info/selection
-  - Inventory, equipment, trunk, and storage (1–4) handling
+  - Inventory, equipment, trunk, and storage handling
   - Shop buying/selling, item movement, options, decal tuning, and Cash item purchases
   - Trading shop dialog and item trading
-  - Field entry/movement and account state updates
+  - Field entry/movement, last town saving, combo, and character state updates
   - Field LuckyRain spawning and rewards
+  - Bonus Time, Relax Bonus, and Distance Bonus systems
   - Agent list dispatch, TimeSync / KeepAlive
 - Race Agent
   - Racing channels and room creation/joining/leaving
   - Solo/team modes, track/slot settings, ready and countdown
-  - Checkpoints, rankings, and finish rewards
+  - Checkpoints, rankings, and finish rewards with bonuses
 - Traffic Agent
   - Traffic signals, lane changes, and nearby vehicle spawning/despawning
 - Chat Agent
@@ -64,7 +65,7 @@ Created accounts are saved in `data/Raycity_db.json`.
   - Raynet friend add/accept/delete/block and presence sync
   - 1:1 and group chat rooms (open/invite/chat/leave)
 - Billing
-  - In-game Cash balance, purchase, and charge window support
+  - Replaces the launcher billing system for in-game Cash balance, purchase, and charge window support
 - UDP
   - UDP Echo
   - Field entry-related responses

@@ -6,7 +6,9 @@ import logging
 import time
 from typing import Optional
 
-from src.game.database import Character, GetCarTrunkOwnerId, db
+from src.game.bonus_system import ApplyRainBonus, GrantExpWithBonuses
+from src.game.database import AddCharacterMoney, Character, GetCarTrunkOwnerId, GetSelectedCar, db, maxMoney
+from src.network.chat_agent import BuildPcChatMsg, NotifyRelaxBonus, ParsePcChatMsg
 from src.packets.packet_registry import GetPacketName, Packet
 from src.packets.protocol import (
     BuildPacket,
@@ -95,7 +97,7 @@ def BuildPrLoginRaceAgent(success: bool = True, agentKey: Optional[int] = None) 
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class RaceMember:
     slotIdx: int
     charId: int
@@ -116,14 +118,13 @@ class RaceMember:
     finishOrder: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class RaceRoom:
     roomId: int
     channelIdx: int
     raceMode: int
     title: str
     password: str
-    maxPlayers: int
     trackId: int
     hostCharId: int
     isRacing: bool = False
@@ -500,7 +501,6 @@ class RaceRoomHub:
             raceMode=normalizedMode,
             title=resolvedTitle,
             password=password,
-            maxPlayers=clampedMax,
             trackId=raceDefaultTrackId,
             hostCharId=charId,
             members={charId: hostMember},
@@ -727,6 +727,8 @@ class RaceRoomHub:
                 bonusRp = 0
                 expGain = 20
 
+            rainReward = ApplyRainBonus(baseRain)
+
             entries.append(
                 RaceResultEntry(
                     rank=rank,
@@ -738,16 +740,26 @@ class RaceRoomHub:
                     teamPoints=teamPoints,
                     baseRp=baseRp,
                     bonusRp=bonusRp,
-                    rainReward=baseRain,
+                    rainReward=rainReward,
                     bonusFlags=0,
                 )
             )
 
             char = db.GetCharacter(member.charId)
             if char:
-                char.money = min(0x7FFFFFFF, char.money + baseRain)
-                char.rp = min(0x7FFFFFFF, char.rp + baseRp + bonusRp)
-                char.exp = min(0x7FFFFFFF, char.exp + expGain)
+                AddCharacterMoney(char, rainReward)
+                char.rp = min(maxMoney, max(0, int(char.rp) + baseRp + bonusRp))
+                selectedCar = GetSelectedCar(char)
+                ignoredUserExp, ignoredCarExp, usedRelax = GrantExpWithBonuses(
+                    char,
+                    selectedCar,
+                    expGain,
+                    expGain,
+                    applyBonusTime=True,
+                    applyRelax=True,
+                )
+                if usedRelax:
+                    NotifyRelaxBonus(char.charId)
 
         db.Save()
 
@@ -810,9 +822,7 @@ class RaceAgentSession:
         self.raceCharId = char.charId
         self.raceCharName = char.name
         self.raceCharLevel = char.level
-        car = next((entry for entry in char.cars if entry.carId == char.selectedCarId), None)
-        if car is None and char.cars:
-            car = char.cars[-1]
+        car = GetSelectedCar(char)
         if car:
             self.raceCarId = car.carId
             self.raceCarName = car.name
@@ -849,17 +859,16 @@ class RaceAgentSession:
     async def SendEnterFieldAccept(self, reason: str, enterKey: int) -> bool:
         if self.writer.is_closing():
             return False
-        resolvedKey = enterKey or 1
-        response = BuildPrEnterField(True, resolvedKey)
+        response = BuildPrEnterField(True, 0, 1)
         self.Send(response)
         await self.writer.drain()
         self.inField = True
         logger.debug(
-            "SENT PrEnterField reason=%s len=%d class=0x%08X status=0 enterKey=%d to %s",
+            "SENT PrEnterField reason=%s len=%d class=0x%08X townIndex=0 townCount=1 fieldId=0x%X to %s",
             reason,
             len(response),
             Packet.PrEnterField,
-            resolvedKey,
+            enterKey,
             self.peer,
         )
         return True
@@ -896,7 +905,7 @@ class RaceAgentSession:
             )
 
         if packetType == Packet.PqFirstPacket:
-            self.OnFirstPacket(payload)
+            self.OnFirstPacket()
         elif packetType == Packet.PqLoginAgent:
             await self.OnLoginAgent(payload)
         elif packetType == Packet.PqEnterField:
@@ -929,7 +938,7 @@ class RaceAgentSession:
         elif packetType == Packet.PqRaceStart:
             self.OnRaceStart(payload)
         elif packetType == Packet.PqRaceLoadingDone:
-            self.OnRaceLoadingDone(payload)
+            self.OnRaceLoadingDone()
         elif packetType == Packet.PqRaceCheckPoint:
             self.OnRaceCheckPoint(payload)
         elif packetType == Packet.PqRaceGoalIn:
@@ -949,7 +958,7 @@ class RaceAgentSession:
                 payload[:64].hex(" "),
             )
 
-    def OnFirstPacket(self, payload: bytes) -> None:
+    def OnFirstPacket(self) -> None:
         response = BuildPrFirstPacket()
         self.Send(response)
         logger.debug("SENT PrFirstPacket len=%d to %s", len(response), self.peer)
@@ -989,10 +998,10 @@ class RaceAgentSession:
         await self.SendEnterFieldAccept("clientPqEnterField", fieldId or 1)
         if not self.initialSyncSent:
             self.initialSyncSent = True
-            self.SendExpUpdate("enterField")
-            self.SendInventoryUpdate("enterField")
+            self.SendExpUpdate()
+            self.SendInventoryUpdate()
 
-    def SendExpUpdate(self, reason: str) -> None:
+    def SendExpUpdate(self) -> None:
         char = self.ResolveCharacter()
         try:
             from src.network.game_server import BuildPcUpdateExp
@@ -1003,7 +1012,7 @@ class RaceAgentSession:
             return
         self.Send(response)
 
-    def SendInventoryUpdate(self, reason: str) -> None:
+    def SendInventoryUpdate(self) -> None:
         char = self.ResolveCharacter()
         try:
             from src.network.game_server import BuildPcUpdateInventory
@@ -1217,7 +1226,6 @@ class RaceAgentSession:
             room.closedSlots.add(slotIdx)
         else:
             room.closedSlots.discard(slotIdx)
-        room.maxPlayers = room.OpenSlotCount()
         raceHub.Broadcast(room, BuildPcRaceChangeSlot(slotIdx, isClosed))
 
     def OnRaceKick(self, payload: bytes) -> None:
@@ -1270,7 +1278,7 @@ class RaceAgentSession:
             len(room.members),
         )
 
-    def OnRaceLoadingDone(self, payload: bytes) -> None:
+    def OnRaceLoadingDone(self) -> None:
         room = raceHub.GetRoomForChar(self.raceCharId)
         if not room or not room.isRacing:
             return
@@ -1330,8 +1338,6 @@ class RaceAgentSession:
             raceHub.ScheduleFinishTimer(room)
 
     def OnChatMsg(self, payload: bytes) -> None:
-        from src.network.chat_agent import BuildPcChatMsg, ParsePcChatMsg
-
         parsed = ParsePcChatMsg(payload)
         if parsed is None:
             return

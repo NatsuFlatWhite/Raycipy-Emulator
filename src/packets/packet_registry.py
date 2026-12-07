@@ -116,11 +116,24 @@ class Packet:
     # Server push / object payloads
     PcUpdateMoney = ComputeClassId("PcUpdateMoney")
     PcUpdateExp = ComputeClassId("PcUpdateExp")
+    PcUpdateCarExp = ComputeClassId("PcUpdateCarExp")
+    PcUpdateBonusEvent = ComputeClassId("PcUpdateBonusEvent")
+    PcMileageBonus = ComputeClassId("PcMileageBonus")
     PcUpdateInventory = ComputeClassId("PcUpdateInventory")
     PcUpdateSkill = ComputeClassId("PcUpdateSkill")
+    PcUpdateQuestList = ComputeClassId("PcUpdateQuestList")
+    QqAbandon = ComputeClassId("QqAbandon")
+    QrAbandon = ComputeClassId("QrAbandon")
+    PqCheatCode = ComputeClassId("PqCheatCode")
+    PrCheatCode = ComputeClassId("PrCheatCode")
+    PqUserStalk = ComputeClassId("PqUserStalk")
+    PrUserStalk = ComputeClassId("PrUserStalk")
+    PqStopUserStalk = ComputeClassId("PqStopUserStalk")
+    PcStopUserStalk = ComputeClassId("PcStopUserStalk")
     CharacterInfo = ComputeClassId("CharacterInfo")
     CarInfo = ComputeClassId("CarInfo")
     Inventory = ComputeClassId("Inventory")
+    QuestInfo = ComputeClassId("QuestInfo")
 
     # Traffic
     GopDelObjectVec = ComputeClassId("GopDelObjectVec")
@@ -130,6 +143,7 @@ class Packet:
 
     # DealClient
     PcAddDealClient = ComputeClassId("PcAddDealClient")
+    PcDelDealClient = ComputeClassId("PcDelDealClient")
     PcUpdateDealClient = ComputeClassId("PcUpdateDealClient")
     PcUpdateDealItem = ComputeClassId("PcUpdateDealItem")
     PqTalkDealClient = ComputeClassId("PqTalkDealClient")
@@ -151,8 +165,6 @@ class Packet:
     PcChatMsgGlobal = ComputeClassId("PcChatMsgGlobal")
     PqLeaveChannel = ComputeClassId("PqLeaveChannel")
     PqTcpRelay = ComputeClassId("PqTcpRelay")
-    PqUdpRelay = ComputeClassId("PqUdpRelay")
-    PrUdpRelay = ComputeClassId("PrUdpRelay")
 
     # Raynet
     PcFriendFirst = ComputeClassId("PcFriendFirst")

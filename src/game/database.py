@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -13,10 +14,16 @@ from src.game.item_data import CanRollOptions, GetItemMaxEndurance, RollItemOpti
 
 defaultRp = 100
 defaultCash = 1000000
+defaultAccountState = 0
+adminAccountState = 0xFF
+defaultSkills: tuple[int, ...] = (2, 3, 5, 8, 9, 10)
 maxCash = 0x7FFFFFFF
+maxMoney = 0x7FFFFFFF
 defaultCombo = 0
 defaultMaxSp = 0
-defaultUnknownValue = 0
+pcBangProfileFlag = 2
+defaultPcBangProfile = pcBangProfileFlag
+maxRelaxGauge = 5000
 defaultInventorySlots = 30
 defaultCarEquipSlots = 27
 defaultTrunkSlots = 9
@@ -31,6 +38,21 @@ defaultItemEndurance = 10000
 permanentExpireDays = 0xFFFF
 permanentExpireMinutes = 0
 smallDateEpoch = datetime.date(1900, 1, 1)
+
+
+def ClampCharacterMoney(value: object, default: int = 0) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = int(default)
+    return max(0, min(maxMoney, parsed))
+
+
+def AddCharacterMoney(char: Optional[Character], delta: int) -> int:
+    if char is None:
+        return 0
+    char.money = ClampCharacterMoney(int(char.money) + int(delta))
+    return char.money
 
 
 def EncodeSmallDateTime(dt: datetime.datetime) -> tuple[int, int]:
@@ -126,9 +148,7 @@ class Car:
     modelId: int
     name: str
     level: int = 200
-    unk: int = 0
-    endurance: int = 1000
-    maxEndurance: int = 1000
+    carType: int = 0
     exp: int = 0
     fuel: int = defaultCarFuel
     maxFuel: int = defaultCarFuel
@@ -162,14 +182,23 @@ class FriendEntry:
 
 
 @dataclass(slots=True)
+class QuestEntry:
+    questId: int
+    state: int = 0
+    title: str = ""
+
+
+@dataclass(slots=True)
 class Character:
     charId: int
     accountId: int
     name: str
     combo: int = defaultCombo
-    unkValue: int = defaultUnknownValue
+    pcBangProfile: int = defaultPcBangProfile
     level: int = 60
     exp: int = 0
+    relaxGauge: int = 0
+    lastLogoutAt: int = 0
     money: int = 2147483647
     townId: int = 4097
     rp: int = defaultRp
@@ -180,6 +209,9 @@ class Character:
     cashStorages: dict[int, tuple[int, int]] = field(default_factory=dict)
     dealClients: list[int] = field(default_factory=list)
     dealItems: list[int] = field(default_factory=list)
+    skills: list[int] = field(default_factory=lambda: list(defaultSkills))
+    activeQuests: list[QuestEntry] = field(default_factory=list)
+    completedQuests: list[int] = field(default_factory=list)
     friends: list[FriendEntry] = field(default_factory=list)
     pendingFriendRequests: list[int] = field(default_factory=list)
     selectedCarId: int = 0
@@ -195,10 +227,25 @@ class Character:
         self.selectedCarId = car.carId
 
 
+def GetSelectedCar(char: Optional[Character], carId: int = 0) -> Optional[Car]:
+    if not char:
+        return None
+    if carId:
+        for car in char.cars:
+            if car.carId == carId:
+                return car
+    if char.selectedCarId:
+        for car in char.cars:
+            if car.carId == char.selectedCarId:
+                return car
+    return char.cars[-1] if char.cars else None
+
+
 @dataclass(slots=True)
 class Account:
     accountId: int
     username: str
+    accountState: int = defaultAccountState
     cash: int = defaultCash
     characters: list[Character] = field(default_factory=list)
     selectedCharId: int = 0
@@ -225,6 +272,7 @@ class Database:
             account = Account(
                 accountId=self.nextAccountId,
                 username=username,
+                accountState=defaultAccountState,
                 cash=defaultCash,
             )
             self.nextAccountId += 1
@@ -236,7 +284,7 @@ class Database:
 
     def Authenticate(self, username: str) -> Account:
         with self.lock:
-            self.ReloadIfChanged()
+            self.ReloadIfChanged(force=True)
             account = self.accountsByName.get(username.lower())
             if account:
                 return account
@@ -313,7 +361,7 @@ class Database:
         account: Account,
         name: str,
         combo: int,
-        unkValue: int,
+        pcBangProfile: int = defaultPcBangProfile,
     ) -> Character:
         with self.lock:
             self.ReloadIfChanged()
@@ -323,7 +371,7 @@ class Database:
                 accountId=account.accountId,
                 name=name,
                 combo=combo,
-                unkValue=unkValue,
+                pcBangProfile=max(0, min(0xFF, int(pcBangProfile))),
             )
             char.AddDefaultCar()
             char.cars[-1].carId = self.nextCarId
@@ -421,7 +469,10 @@ class Database:
                 "next_car_id": self.nextCarId,
                 "accounts": [self.AccountToDict(acc) for acc in self.accountsById.values()],
             }
-            self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            encoded = json.dumps(data, ensure_ascii=False, indent=2)
+            tmpPath = self.path.with_name(f"{self.path.name}.tmp")
+            tmpPath.write_text(encoded, encoding="utf-8")
+            os.replace(tmpPath, self.path)
             self.dirty = False
             self.lastSaveAt = time.monotonic()
             self.RememberMtime()
@@ -459,7 +510,6 @@ class Database:
                 return False
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-                needsUpgrade = self.DataNeedsUpgrade(data)
                 self.accountsByName.clear()
                 self.accountsById.clear()
                 self.charactersById.clear()
@@ -485,7 +535,7 @@ class Database:
                 )
                 self.nextCarId = max(int(data.get("next_car_id", 100)), maxCarId + 1, 100)
 
-                if self.EnsureDefaults() or needsUpgrade:
+                if self.EnsureDefaults():
                     self.Save()
                 else:
                     self.RememberMtime()
@@ -510,6 +560,7 @@ class Database:
         return {
             "account_id": account.accountId,
             "username": account.username,
+            "account_state": max(0, min(0xFFFF, int(account.accountState))),
             "cash": max(0, min(maxCash, int(account.cash))),
             "selected_char_id": account.selectedCharId,
             "characters": [self.CharacterToDict(char) for char in account.characters],
@@ -550,12 +601,14 @@ class Database:
             "account_id": char.accountId,
             "name": char.name,
             "combo": char.combo,
-            "unk_value": char.unkValue,
+            "pcbang_profile": max(0, min(0xFF, int(char.pcBangProfile))),
             "level": char.level,
-            "exp": char.exp,
-            "money": char.money,
+            "exp": max(0, min(maxMoney, int(char.exp))),
+            "relax_gauge": max(0, min(maxRelaxGauge, int(char.relaxGauge))),
+            "last_logout_at": max(0, int(char.lastLogoutAt)),
+            "money": ClampCharacterMoney(char.money),
             "town_id": char.townId,
-            "rp": char.rp,
+            "rp": max(0, min(maxMoney, int(char.rp))),
             "max_sp": char.maxSp,
             "inventory_slots": char.inventorySlots,
             "selected_car_id": char.selectedCarId,
@@ -569,9 +622,21 @@ class Database:
             "cash_storages": self.CashStoragesToDict(char.cashStorages),
             "deal_clients": list(char.dealClients),
             "deal_items": list(char.dealItems),
+            "skills": list(char.skills),
+            "active_quests": [self.QuestEntryToDict(entry) for entry in char.activeQuests],
+            "completed_quests": list(char.completedQuests),
             "friends": [self.FriendEntryToDict(entry) for entry in char.friends],
             "pending_friend_requests": list(char.pendingFriendRequests),
         }
+
+    def QuestEntryToDict(self, entry: QuestEntry) -> dict:
+        data = {
+            "quest_id": int(entry.questId),
+            "state": 1 if int(entry.state) else 0,
+        }
+        if entry.title:
+            data["title"] = str(entry.title)
+        return data
 
     def FriendEntryToDict(self, entry: FriendEntry) -> dict:
         return {
@@ -590,9 +655,7 @@ class Database:
             "model_id": car.modelId,
             "name": car.name,
             "level": car.level,
-            "unk": car.unk,
-            "endurance": car.endurance,
-            "max_endurance": car.maxEndurance,
+            "car_type": max(0, min(0xFF, int(car.carType))),
             "exp": car.exp,
             "fuel": car.fuel,
             "max_fuel": car.maxFuel,
@@ -619,12 +682,18 @@ class Database:
     def AccountFromDict(self, data: dict) -> Account:
         rawCash = data.get("cash", defaultCash)
         try:
-            cashValue = max(0, min(maxCash, int(rawCash)))
+            cashValue = int(rawCash)
         except (TypeError, ValueError):
             cashValue = defaultCash
+        rawAccountState = data.get("account_state", defaultAccountState)
+        try:
+            accountStateValue = int(rawAccountState)
+        except (TypeError, ValueError):
+            accountStateValue = defaultAccountState
         account = Account(
             accountId=int(data.get("account_id", 0)),
             username=str(data.get("username", "")),
+            accountState=accountStateValue,
             cash=cashValue,
             selectedCharId=int(data.get("selected_char_id", 0)),
         )
@@ -639,9 +708,11 @@ class Database:
             accountId=int(data.get("account_id", 0)),
             name=str(data.get("name", "")),
             combo=int(data.get("combo", defaultCombo)),
-            unkValue=int(data.get("unk_value", defaultUnknownValue)),
+            pcBangProfile=int(data.get("pcbang_profile", defaultPcBangProfile)),
             level=int(data.get("level", 60)),
             exp=int(data.get("exp", 0)),
+            relaxGauge=int(data.get("relax_gauge", 0)),
+            lastLogoutAt=int(data.get("last_logout_at", 0)),
             money=int(data.get("money", 12345678)),
             townId=int(data.get("town_id", 4097)),
             rp=int(data.get("rp", defaultRp)),
@@ -659,9 +730,22 @@ class Database:
         char.cashStorages = self.CashStoragesFromDict(data.get("cash_storages"))
         char.dealClients = [int(shopId) for shopId in data.get("deal_clients", [])]
         char.dealItems = [int(itemId) for itemId in data.get("deal_items", [])]
+        if "skills" in data and isinstance(data.get("skills"), list):
+            char.skills = [int(skillId) for skillId in data.get("skills", [])]
+        else:
+            char.skills = list(defaultSkills)
+        char.activeQuests = [self.QuestEntryFromDict(raw) for raw in data.get("active_quests", [])]
+        char.completedQuests = [int(questId) for questId in data.get("completed_quests", [])]
         char.friends = [self.FriendEntryFromDict(raw) for raw in data.get("friends", [])]
         char.pendingFriendRequests = [int(reqId) for reqId in data.get("pending_friend_requests", [])]
         return char
+
+    def QuestEntryFromDict(self, data: dict) -> QuestEntry:
+        return QuestEntry(
+            questId=int(data.get("quest_id", 0)),
+            state=1 if int(data.get("state", 0)) else 0,
+            title=str(data.get("title", "")),
+        )
 
     def FriendEntryFromDict(self, data: dict) -> FriendEntry:
         return FriendEntry(
@@ -695,55 +779,50 @@ class Database:
             modelId=int(data.get("model_id", 1)),
             name=str(data.get("name", "")),
             level=int(data.get("level", 1)),
-            unk=int(data.get("unk", 0)),
-            endurance=int(data.get("endurance", 1000)),
-            maxEndurance=int(data.get("max_endurance", 1000)),
+            carType=int(data.get("car_type", 0)),
             exp=int(data.get("exp", 0)),
             fuel=int(data.get("fuel", defaultCarFuel)),
             maxFuel=int(data.get("max_fuel", defaultCarFuel)),
             mileage=int(data.get("mileage", 0)),
         )
 
-    def DataNeedsUpgrade(self, data: dict) -> bool:
-        requiredCharKeys = (
-            "combo",
-            "unk_value",
-            "rp",
-            "max_sp",
-            "inventory_slots",
-            "total_mileage",
-            "last_x",
-            "last_y",
-            "last_z",
-            "last_town",
-            "cash_storages",
-            "deal_clients",
-            "deal_items",
-        )
-        for rawAcc in data.get("accounts", []):
-            if "cash" not in rawAcc:
-                return True
-            for rawChar in rawAcc.get("characters", []):
-                if any(key not in rawChar for key in requiredCharKeys):
-                    return True
-                for rawItem in rawChar.get("inventory", []):
-                    if any(key not in rawItem for key in ("owner_id", "option1", "option2", "option3", "endurance", "max_endurance")):
-                        return True
-                for rawCar in rawChar.get("cars", []):
-                    if any(key not in rawCar for key in ("fuel", "max_fuel", "mileage")):
-                        return True
-        return False
-
     def EnsureDefaults(self) -> bool:
         changed = False
         for account in self.accountsById.values():
+            clampedAccountState = max(0, min(0xFFFF, int(account.accountState)))
+            if account.accountState != clampedAccountState:
+                account.accountState = clampedAccountState
+                changed = True
             clampedCash = max(0, min(maxCash, int(account.cash)))
             if account.cash != clampedCash:
                 account.cash = clampedCash
                 changed = True
         for char in self.charactersById.values():
+            clampedMoney = ClampCharacterMoney(char.money)
+            if char.money != clampedMoney:
+                char.money = clampedMoney
+                changed = True
+            clampedExp = max(0, min(maxMoney, int(char.exp)))
+            if char.exp != clampedExp:
+                char.exp = clampedExp
+                changed = True
+            clampedPcBang = max(0, min(0xFF, int(char.pcBangProfile)))
+            if char.pcBangProfile != clampedPcBang:
+                char.pcBangProfile = clampedPcBang
+                changed = True
+            clampedRelax = max(0, min(maxRelaxGauge, int(char.relaxGauge)))
+            if char.relaxGauge != clampedRelax:
+                char.relaxGauge = clampedRelax
+                changed = True
+            clampedLogout = max(0, int(char.lastLogoutAt))
+            if char.lastLogoutAt != clampedLogout:
+                char.lastLogoutAt = clampedLogout
+                changed = True
             if char.rp <= 0:
                 char.rp = defaultRp
+                changed = True
+            elif char.rp > maxMoney:
+                char.rp = maxMoney
                 changed = True
             if char.inventorySlots <= 0:
                 char.inventorySlots = defaultInventorySlots
@@ -764,6 +843,10 @@ class Database:
                         item.option1, item.option2, item.option3 = RollItemOptions(item.itemId)
                         changed = True
             for car in char.cars:
+                clampedCarType = max(0, min(0xFF, int(car.carType)))
+                if car.carType != clampedCarType:
+                    car.carType = clampedCarType
+                    changed = True
                 if car.fuel <= 0:
                     car.fuel = defaultCarFuel
                     changed = True
@@ -783,6 +866,37 @@ class Database:
             uniqueItems = list(dict.fromkeys(int(itemId) for itemId in char.dealItems if int(itemId) > 0))
             if uniqueItems != char.dealItems:
                 char.dealItems = uniqueItems
+                changed = True
+            uniqueSkills = list(
+                dict.fromkeys(int(skillId) for skillId in char.skills if 1 <= int(skillId) <= 0xFFFF)
+            )
+            if uniqueSkills != char.skills:
+                char.skills = uniqueSkills
+                changed = True
+            uniqueCompleted = list(
+                dict.fromkeys(int(questId) for questId in char.completedQuests if int(questId) > 0)
+            )
+            if uniqueCompleted != char.completedQuests:
+                char.completedQuests = uniqueCompleted
+                changed = True
+            completedSet = set(uniqueCompleted)
+            normalizedActive: list[QuestEntry] = []
+            seenActiveIds: set[int] = set()
+            activeChanged = False
+            for entry in char.activeQuests:
+                questId = int(entry.questId)
+                if questId <= 0 or questId in completedSet or questId in seenActiveIds:
+                    activeChanged = True
+                    continue
+                seenActiveIds.add(questId)
+                clampedState = 1 if int(entry.state) else 0
+                if entry.questId != questId or entry.state != clampedState:
+                    entry.questId = questId
+                    entry.state = clampedState
+                    activeChanged = True
+                normalizedActive.append(entry)
+            if activeChanged or len(normalizedActive) != len(char.activeQuests):
+                char.activeQuests = normalizedActive
                 changed = True
         return changed
 

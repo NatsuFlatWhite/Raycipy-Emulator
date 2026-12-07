@@ -7,6 +7,7 @@ import time
 from typing import Optional
 
 from src.game.database import Character, FriendEntry, db
+from src.network.chat_agent import BuildPcChatMsg, ParsePcChatMsg, chatHub, defaultChatChannelId
 from src.packets.packet_registry import GetPacketName, Packet
 from src.packets.protocol import (
     BuildPacket,
@@ -393,8 +394,6 @@ class MessengerHub:
         return None
 
     def ResolveChannelName(self, charId: int) -> str:
-        from src.network.chat_agent import chatHub, defaultChatChannelId
-
         chatSession = chatHub.FindByCharId(charId)
         channelId = chatSession.channelId if (chatSession and chatSession.channelId > 0) else defaultChatChannelId
         return f"채널 {channelId}"
@@ -629,7 +628,7 @@ class MessengerAgentSession:
         fieldId = r.ReadU32()
         self.fieldId = fieldId
         self.inField = True
-        self.Send(BuildPrEnterField(True, fieldId or 1))
+        self.Send(BuildPrEnterField(True, 0, 1))
 
     def OnMyStateChange(self, payload: bytes) -> None:
         r = PacketReader(payload)
@@ -848,8 +847,6 @@ class MessengerAgentSession:
                 member.Send(chatPkt)
 
     def OnChatMsgGlobal(self, payload: bytes) -> None:
-        from src.network.chat_agent import BuildPcChatMsg, ParsePcChatMsg, chatHub
-
         parsed = ParsePcChatMsg(payload)
         if parsed is None:
             return
@@ -857,11 +854,15 @@ class MessengerAgentSession:
         if not message:
             return
         resolvedSender = senderName.strip() or self.charName
-        chatHub.BroadcastAll(BuildPcChatMsg(msgType, resolvedSender, targetName, message))
+        senderChatSession = chatHub.FindByCharId(self.charId) if self.charId else None
+        if senderChatSession is None and resolvedSender:
+            senderChatSession = chatHub.FindByName(resolvedSender)
+        chatHub.BroadcastAll(
+            BuildPcChatMsg(msgType, resolvedSender, targetName, message),
+            excludeSession=senderChatSession,
+        )
 
     def OnUserChannelName(self, payload: bytes) -> None:
-        from src.network.chat_agent import chatHub
-
         r = PacketReader(payload)
         r.SkipPacketBase()
         targetName = r.ReadUtf16String(64).strip()
@@ -878,8 +879,6 @@ class MessengerAgentSession:
         self.Send(BuildPrUserChannelName(1, targetName, ""))
 
     def OnUserKick(self, payload: bytes) -> None:
-        from src.network.chat_agent import chatHub
-
         r = PacketReader(payload)
         r.SkipPacketBase()
         targetName = r.ReadUtf16String(64).strip()

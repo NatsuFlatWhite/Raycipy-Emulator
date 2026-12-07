@@ -7,11 +7,13 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from src.packets.packet_registry import GetPacketName, Packet, packetIds
+from src.packets.packet_registry import ComputeClassId, GetPacketName, Packet, packetIds
 from src.packets.protocol import BuildObjectPayload, GetServerTickMs
 
 
 logger = logging.getLogger("UdpServer")
+
+gopCarStatusPacketId = ComputeClassId("GopCarStatus")
 
 udpChecksumXor = 0x4F3816C3
 altUdpChecksumXor = 0xC9F84A90
@@ -29,6 +31,19 @@ knownFallbackPacketIds = frozenset((
 lastEnterKey = 8
 lastUpdateReason = "default"
 udpHandshakeGeneration = 0
+
+u32Struct = struct.Struct("<I")
+u32QuadStruct = struct.Struct("<IIII")
+cachedTrafficHandlers: Optional[tuple] = None
+
+
+def ResolveTrafficHandlers():
+    global cachedTrafficHandlers
+    if cachedTrafficHandlers is None:
+        from src.network.traffic_agent import ParseGopCarStatus, trafficWorld
+
+        cachedTrafficHandlers = (ParseGopCarStatus, trafficWorld)
+    return cachedTrafficHandlers
 
 
 def UpdateUdpEnterKey(enterKey: int, reason: str = "") -> None:
@@ -49,67 +64,55 @@ def MaskU32(value: int) -> int:
     return value & 0xFFFFFFFF
 
 
-def ComputeUdpChecksum(data: bytes) -> int:
-    checksum = 0
-    blockEnd = (len(data) // 16) * 16
-    for offset in range(0, blockEnd, 16):
-        a, b, c, d = struct.unpack_from("<IIII", data, offset)
-        checksum = MaskU32(checksum ^ a ^ b ^ c ^ d)
-    for index, value in enumerate(data[blockEnd:]):
-        checksum = MaskU32(checksum ^ ((value & 0xFF) << index))
-    return checksum
-
-
-def CryptUdpPayload(data: bytes, seed: int) -> tuple[bytes, int]:
-    seed = MaskU32(seed)
-    keys = (
-        MaskU32(seed ^ 0x14B307C8),
-        MaskU32(seed ^ 0x8CBF12AC),
-        MaskU32(seed ^ 0x240397C1),
-        MaskU32(seed ^ 0xF3BD29C0),
-    )
-    keyBytes = struct.pack("<IIII", *keys)
+def CryptUdpPayload(data: bytes, seed: int) -> tuple[bytes, int, int]:
+    seed &= 0xFFFFFFFF
+    k0 = (seed ^ 0x14B307C8) & 0xFFFFFFFF
+    k1 = (seed ^ 0x8CBF12AC) & 0xFFFFFFFF
+    k2 = (seed ^ 0x240397C1) & 0xFFFFFFFF
+    k3 = (seed ^ 0xF3BD29C0) & 0xFFFFFFFF
+    keyBytes = u32QuadStruct.pack(k0, k1, k2, k3)
     out = bytearray(len(data))
-    checksum = 0
+    inChecksum = 0
+    outChecksum = 0
     blockEnd = (len(data) // 16) * 16
+    unpackQuad = u32QuadStruct.unpack_from
+    packQuadInto = u32QuadStruct.pack_into
     for offset in range(0, blockEnd, 16):
-        a, b, c, d = struct.unpack_from("<IIII", data, offset)
-        checksum = MaskU32(checksum ^ a ^ b ^ c ^ d)
-        struct.pack_into(
-            "<IIII",
-            out,
-            offset,
-            MaskU32(a ^ keys[0]),
-            MaskU32(b ^ keys[1]),
-            MaskU32(c ^ keys[2]),
-            MaskU32(d ^ keys[3]),
-        )
+        a, b, c, d = unpackQuad(data, offset)
+        inChecksum ^= a ^ b ^ c ^ d
+        aOut = a ^ k0
+        bOut = b ^ k1
+        cOut = c ^ k2
+        dOut = d ^ k3
+        outChecksum ^= aOut ^ bOut ^ cOut ^ dOut
+        packQuadInto(out, offset, aOut, bOut, cOut, dOut)
     for index, value in enumerate(data[blockEnd:]):
-        checksum = MaskU32(checksum ^ ((value & 0xFF) << index))
-        out[blockEnd + index] = value ^ keyBytes[index]
-    return bytes(out), checksum
+        outByte = value ^ keyBytes[index]
+        inChecksum ^= (value & 0xFF) << index
+        outChecksum ^= (outByte & 0xFF) << index
+        out[blockEnd + index] = outByte
+    return bytes(out), inChecksum & 0xFFFFFFFF, outChecksum & 0xFFFFFFFF
 
 
 def BuildUdpFrame(payload: bytes, seed: int, checksumXor: int = udpChecksumXor) -> bytes:
-    seed = MaskU32(seed)
-    encrypted, plainChecksum = CryptUdpPayload(payload, seed)
-    checksum = MaskU32(plainChecksum ^ seed ^ checksumXor)
-    return struct.pack("<I", seed) + encrypted + struct.pack("<I", checksum)
+    seed &= 0xFFFFFFFF
+    encrypted, plainChecksum, ignoredEncChecksum = CryptUdpPayload(payload, seed)
+    checksum = (plainChecksum ^ seed ^ checksumXor) & 0xFFFFFFFF
+    return u32Struct.pack(seed) + encrypted + u32Struct.pack(checksum)
 
 
 def DecryptUdpFrame(data: bytes) -> tuple[Optional[int], bytes, bool]:
     if len(data) < 8:
         return None, b"", False
-    seed = struct.unpack_from("<I", data, 0)[0]
+    seed = u32Struct.unpack_from(data, 0)[0]
     encrypted = data[4:-4]
-    receivedChecksum = struct.unpack_from("<I", data, len(data) - 4)[0]
-    plain, encryptedChecksum = CryptUdpPayload(encrypted, seed)
-    plainChecksum = ComputeUdpChecksum(plain)
+    receivedChecksum = u32Struct.unpack_from(data, len(data) - 4)[0]
+    plain, encryptedChecksum, plainChecksum = CryptUdpPayload(encrypted, seed)
     expected = (
-        MaskU32(plainChecksum ^ seed ^ udpChecksumXor),
-        MaskU32(plainChecksum ^ seed ^ altUdpChecksumXor),
-        MaskU32(encryptedChecksum ^ seed ^ udpChecksumXor),
-        MaskU32(encryptedChecksum ^ seed ^ altUdpChecksumXor),
+        (plainChecksum ^ seed ^ udpChecksumXor) & 0xFFFFFFFF,
+        (plainChecksum ^ seed ^ altUdpChecksumXor) & 0xFFFFFFFF,
+        (encryptedChecksum ^ seed ^ udpChecksumXor) & 0xFFFFFFFF,
+        (encryptedChecksum ^ seed ^ altUdpChecksumXor) & 0xFFFFFFFF,
     )
     return seed, plain, receivedChecksum in expected
 
@@ -273,6 +276,19 @@ class RaycityUdpProtocol(asyncio.DatagramProtocol):
         elif plainPacket == Packet.PqTimeSync:
             clientTime = ExtractClientTimeSync(payload, packetOffset)
             self.SendTimeSync(peer, state, clientTime)
+        elif plainPacket == gopCarStatusPacketId and self.label in ("traffic", "game"):
+            self.HandleGopCarStatus(payload, packetOffset)
+
+    def HandleGopCarStatus(self, payload: bytes, packetOffset: int) -> None:
+        bodyOffset = packetOffset + 4
+        if len(payload) <= bodyOffset:
+            return
+        parseGopCarStatus, trafficWorld = ResolveTrafficHandlers()
+        parsed = parseGopCarStatus(payload[bodyOffset:])
+        if parsed is None:
+            return
+        objectId, x, y, z, vx, vy, ignoredVz = parsed
+        trafficWorld.UpdateLiveStatusFromUdp(objectId, x, y, z, vx, vy)
 
     def SendTimeSync(self, peer: tuple[str, int], state: UdpPeerState, clientTime: int) -> None:
         if self.transport is None:

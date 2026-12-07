@@ -20,6 +20,7 @@ qaChannels = [
 maxHeaderBytes = 16384
 maxBodyBytes = 65536
 billingTemplatePath = Path(__file__).resolve().with_name("billing_page.html")
+cachedBillingTemplate: tuple[int, str] = (0, "")
 
 corsHeaders = (
     "Access-Control-Allow-Origin: *\r\n"
@@ -115,8 +116,14 @@ def ResolveTargetAccount(explicitAccountId: int = 0):
 
 
 def LoadBillingTemplate() -> str:
+    global cachedBillingTemplate
     try:
-        return billingTemplatePath.read_text(encoding="utf-8")
+        mtimeNs = billingTemplatePath.stat().st_mtime_ns
+        if cachedBillingTemplate[1] and cachedBillingTemplate[0] == mtimeNs:
+            return cachedBillingTemplate[1]
+        text = billingTemplatePath.read_text(encoding="utf-8")
+        cachedBillingTemplate = (mtimeNs, text)
+        return text
     except OSError:
         logger.warning("Billing template missing at %s", billingTemplatePath)
         return (
@@ -258,8 +265,9 @@ class HttpServerProtocol(asyncio.Protocol):
 
     def FailBadRequest(self) -> None:
         self.handled = True
-        self.transport.write(badRequestResponse)
-        self.transport.close()
+        if self.transport is not None:
+            self.transport.write(badRequestResponse)
+            self.transport.close()
 
     def ExtractHeader(self, headersText: str, targetName: str) -> str:
         lowerTarget = targetName.lower()

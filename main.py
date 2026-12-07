@@ -14,13 +14,14 @@ def SetupLogging(debug: bool = False) -> None:
 
 
 async def RunServers() -> None:
+    from src.game.database import db
     from src.network.billing_bridge import StartBillingBridge, StopBillingBridge
     from src.network.chat_agent import StartChatAgent
     from src.network.game_server import StartGameServer
     from src.network.http_server import StartHttpServer
     from src.network.messenger_agent import StartMessengerAgent
     from src.network.race_agent import StartRaceAgent
-    from src.network.traffic_agent import StartTrafficAgent
+    from src.network.traffic_agent import StartTrafficAgent, StopTrafficWorld
     from src.network.udp_server import StartUdpServer
 
     billingBridge = StartBillingBridge(httpPort=80)
@@ -52,6 +53,7 @@ async def RunServers() -> None:
                 messengerAgent.serve_forever(),
             )
     finally:
+        StopTrafficWorld()
         udpGameTransport.close()
         udpRaceTransport.close()
         udpTrafficTransport.close()
@@ -59,6 +61,7 @@ async def RunServers() -> None:
         udpMessengerTransport.close()
         if billingBridge:
             StopBillingBridge()
+        db.FlushDirty()
 
 
 def Main() -> None:

@@ -4,18 +4,40 @@ import struct
 import time
 from typing import Optional
 
+from src.game.bonus_system import (
+    AddCarExp,
+    AddUserExp,
+    ApplyOfflineRelaxGain,
+    ApplyRainBonus,
+    ComputeMileageBonusExp,
+    GetCarExpProgress,
+    GetUserExpProgress,
+    GrantExpWithBonuses,
+    MarkCharacterLogout,
+    bonusTimeActive,
+    bonusTimeExpRate,
+    bonusTimeName,
+    bonusTimeRainRate,
+    maxCarLevel,
+    maxCharacterLevel,
+)
 from src.game.database import (
     Account,
+    AddCharacterMoney,
     Car,
     Character,
+    ClampCharacterMoney,
     ComputeExpireSmallDateTime,
     ExtendExpireSmallDateTime,
     GetCarIdFromTrunkOwner,
     GetCarTrunkOwnerId,
+    GetSelectedCar,
     GetStorageIndexFromOwner,
     GetStorageOwnerId,
     InventoryItem,
     IsSmallDateTimeActive,
+    QuestEntry,
+    adminAccountState,
     db,
     defaultCarEquipSlots,
     defaultCarFuel,
@@ -24,9 +46,11 @@ from src.game.database import (
     defaultFreeStorageSlots,
     defaultInventorySlots,
     defaultItemEndurance,
+    defaultPcBangProfile,
     defaultRp,
+    defaultSkills,
     defaultTrunkSlots,
-    defaultUnknownValue,
+    maxRelaxGauge,
     permanentExpireDays,
     permanentExpireMinutes,
     storageBaseInvType,
@@ -68,6 +92,7 @@ from src.network.billing_bridge import (
     ConsumeConfirmedCashPurchase,
     NotifyBillingActiveAccount,
 )
+from src.network.chat_agent import BuildPcChatMsg, NotifyRelaxBonus, ParsePcChatMsg, chatHub
 from src.packets.packet_registry import GetPacketName, Packet
 from src.packets.protocol import (
     BuildPacket,
@@ -80,6 +105,7 @@ from src.packets.protocol import (
     IpToWireU32,
     PacketBaseLen,
     PacketBuffer,
+    PacketReader,
     PacketWriter,
     ReadBaseU32,
     ReadTimeSyncClientTime,
@@ -89,6 +115,59 @@ from src.packets.protocol import (
 logger = logging.getLogger("GameServer")
 
 fallbackMaxSp = 100
+
+cheatCodeUserLevel = 0
+cheatCodeCarLevel = 1
+cheatCodeRain = 2
+cheatCodeItem = 3
+cheatCodeQuestDelete = 4
+cheatCodeQuestComplete = 5
+cheatCodeQuestStart = 6
+cheatCodeQuestObjectiveComplete = 7
+cheatCodeDealClient = 8
+cheatCodeDealItem = 9
+cheatCodeSkill = 10
+
+stalkResultOk = 0
+stalkResultNotFound = 1
+stalkResultOffline = 2
+stalkResultFailed = 3
+stalkResultDiffRegion = 4
+
+emptySelectCar = Car(carId=0, modelId=1, name="")
+cachedRaceHub = None
+cachedTrafficWorld = None
+cachedUdpEnterKeyUpdater = None
+
+
+def GetRaceHub():
+    global cachedRaceHub
+    if cachedRaceHub is None:
+        from src.network.race_agent import raceHub
+
+        cachedRaceHub = raceHub
+    return cachedRaceHub
+
+
+def GetTrafficWorld():
+    global cachedTrafficWorld
+    if cachedTrafficWorld is None:
+        from src.network.traffic_agent import trafficWorld
+
+        cachedTrafficWorld = trafficWorld
+    return cachedTrafficWorld
+
+
+def ArmUdpEnterKey(accountId: int, reason: str) -> None:
+    global cachedUdpEnterKeyUpdater
+    try:
+        if cachedUdpEnterKeyUpdater is None:
+            from src.network.udp_server import UpdateUdpEnterKey
+
+            cachedUdpEnterKeyUpdater = UpdateUdpEnterKey
+        cachedUdpEnterKeyUpdater(accountId, reason)
+    except Exception:
+        logger.debug("Could not arm UDP enter key reason=%s", reason, exc_info=True)
 
 carModels = {
     "s35": (1, 5),
@@ -275,18 +354,6 @@ def FindAccountCharacterByName(account: Account, name: str) -> Optional[Characte
     return None
 
 
-def GetSelectedCar(char: Character, carId: int = 0) -> Optional[Car]:
-    if carId:
-        for car in char.cars:
-            if car.carId == carId:
-                return car
-    if char.selectedCarId:
-        for car in char.cars:
-            if car.carId == char.selectedCarId:
-                return car
-    return char.cars[-1] if char.cars else None
-
-
 def GetCarModelId(car: Car) -> int:
     if isinstance(car.modelId, int):
         return car.modelId
@@ -323,14 +390,6 @@ def ToNonNegativeInt(value, default: int = 0) -> int:
 
 def GetCharacterRp(char: Character) -> int:
     return ToNonNegativeInt(char.rp, defaultRp)
-
-
-def GetCharacterMaxSp(char: Character) -> int:
-    return ToPositiveInt(char.maxSp, fallbackMaxSp)
-
-
-def GetCharacterReservedStat(char: Character) -> int:
-    return ToNonNegativeInt(char.maxSp, 0)
 
 
 def GetInventorySlots(char: Character) -> int:
@@ -402,10 +461,6 @@ def GetCarFuel(car: Car) -> tuple[int, int]:
     return fuel, max(maxFuel, fuel)
 
 
-def GetCarMileage(car: Car) -> int:
-    return ToNonNegativeInt(car.mileage, 0)
-
-
 def GetInventoryItems(char: Character, ownerId: int = 0) -> list[InventoryItem]:
     resolvedId = ResolveInventoryOwnerId(char, ownerId)
     slotLimit = GetInventorySlotLimit(char, resolvedId)
@@ -462,6 +517,15 @@ def WriteU32Triplet(w: PacketWriter, a: int = 0, b: int = 0, c: int = 0) -> None
     w.WriteU32(c)
 
 
+def ResolveGameAgentIds() -> tuple[int, int, int, int]:
+    from src.network.chat_agent import GetChatAgentId
+    from src.network.messenger_agent import GetMessengerAgentId
+    from src.network.race_agent import GetRaceAgentId
+    from src.network.traffic_agent import GetTrafficAgentId
+
+    return GetRaceAgentId(), GetTrafficAgentId(), GetChatAgentId(), GetMessengerAgentId()
+
+
 def BuildPcGameAgentList(
     ip: str = "127.0.0.1",
     racePort: int = 2181,
@@ -473,22 +537,16 @@ def BuildPcGameAgentList(
     messengerPort: int = 2184,
     messengerAgentId: Optional[int] = None,
 ) -> bytes:
-    if raceAgentId is None:
-        from src.network.race_agent import GetRaceAgentId
-
-        raceAgentId = GetRaceAgentId()
-    if trafficAgentId is None:
-        from src.network.traffic_agent import GetTrafficAgentId
-
-        trafficAgentId = GetTrafficAgentId()
-    if chatAgentId is None:
-        from src.network.chat_agent import GetChatAgentId
-
-        chatAgentId = GetChatAgentId()
-    if messengerAgentId is None:
-        from src.network.messenger_agent import GetMessengerAgentId
-
-        messengerAgentId = GetMessengerAgentId()
+    if None in (raceAgentId, trafficAgentId, chatAgentId, messengerAgentId):
+        defaultRaceId, defaultTrafficId, defaultChatId, defaultMessengerId = ResolveGameAgentIds()
+        if raceAgentId is None:
+            raceAgentId = defaultRaceId
+        if trafficAgentId is None:
+            trafficAgentId = defaultTrafficId
+        if chatAgentId is None:
+            chatAgentId = defaultChatId
+        if messengerAgentId is None:
+            messengerAgentId = defaultMessengerId
     wireIp = IpToWireU32(ip)
     w = PacketWriter()
     w.WriteU8(0)
@@ -518,7 +576,7 @@ def BuildPrUserLogin(account: Optional[Account], success: bool) -> bytes:
     w.WriteU8(1 if success else 0)
     if success and account:
         w.WriteU32(account.accountId)
-        w.WriteU16(0)
+        w.WriteU16(max(0, min(0xFFFF, int(account.accountState))))
         w.WriteU32(account.accountId)
         w.WriteU32(0)
         w.WriteU32(0)
@@ -536,8 +594,10 @@ def BuildPrCheckExistCharacter(exists: bool) -> bytes:
 
 def BuildCharacterInfo(char: Character) -> bytes:
     rp = GetCharacterRp(char)
-    spMax = GetCharacterMaxSp(char)
-    reservedStat = GetCharacterReservedStat(char)
+    spMax = ToPositiveInt(char.maxSp, fallbackMaxSp)
+    reservedStat = ToNonNegativeInt(char.maxSp, 0)
+    curLevelExp, nextLevelExp = GetUserExpProgress(char)
+    relaxGauge = max(0, min(maxRelaxGauge, int(char.relaxGauge)))
     selectedCar = GetSelectedCar(char)
     selectedCarId = selectedCar.carId if selectedCar else char.selectedCarId
     w = PacketWriter()
@@ -546,14 +606,14 @@ def BuildCharacterInfo(char: Character) -> bytes:
     w.WriteU32(0)
     w.WriteU16(char.level)
     w.WriteU32(char.exp)
-    w.WriteU32(reservedStat)
-    w.WriteU32(reservedStat)
-    w.WriteU32(char.money)
+    w.WriteU32(curLevelExp)
+    w.WriteU32(nextLevelExp)
+    w.WriteU32(ClampCharacterMoney(char.money))
     w.WriteU64(max(0, char.totalMileage))
     w.WriteU16(spMax)
     w.WriteU16(char.combo)
-    w.WriteU8(char.unkValue)
-    w.WriteU32(0)
+    w.WriteU8(char.pcBangProfile & 0xFF)
+    w.WriteU32(relaxGauge)
     w.WriteU32(selectedCarId)
     w.WriteU32(char.townId)
     w.WriteF32(char.lastX)
@@ -579,17 +639,18 @@ def BuildCharacterInfoVector(chars: list[Character]) -> bytes:
 
 def BuildCarInfo(car: Car) -> bytes:
     fuel, maxFuel = GetCarFuel(car)
+    curCarLevelExp, nextCarLevelExp = GetCarExpProgress(car)
     w = PacketWriter()
     w.WriteU32(car.carId)
     w.WriteU16(GetCarModelId(car))
     w.WriteUtf16String(car.name or f"Car{car.carId}")
-    w.WriteU8(car.unk & 0xFF)
+    w.WriteU8(car.carType & 0xFF)
     w.WriteU32(car.carId)
     w.WriteU16(car.level)
     w.WriteU32(car.exp)
-    w.WriteU32(car.endurance)
-    w.WriteU32(car.maxEndurance)
-    w.WriteU64(GetCarMileage(car))
+    w.WriteU32(curCarLevelExp)
+    w.WriteU32(nextCarLevelExp)
+    w.WriteU64(ToNonNegativeInt(car.mileage, 0))
     w.WriteF32((fuel * 100.0) / maxFuel if maxFuel else 0.0)
     return struct.pack("<I", Packet.CarInfo) + w.ToBytes()
 
@@ -732,10 +793,9 @@ def BuildPrSelectCar(
         w.WriteBytes(BuildCarEquipInventory(car, char))
         w.WriteBytes(BuildCarTrunkInventory(car, char))
     else:
-        dummy = Car(carId=0, modelId=1, name="")
-        w.WriteBytes(BuildCarInfo(dummy))
-        w.WriteBytes(BuildCarEquipInventory(dummy))
-        w.WriteBytes(BuildCarTrunkInventory(dummy))
+        w.WriteBytes(BuildCarInfo(emptySelectCar))
+        w.WriteBytes(BuildCarEquipInventory(emptySelectCar))
+        w.WriteBytes(BuildCarTrunkInventory(emptySelectCar))
     return BuildPacket(Packet.PrSelectCar, w.ToBytes())
 
 
@@ -824,7 +884,7 @@ def BuildPrUpdateMaxCombo(status: int = 0, combo: int = 0) -> bytes:
 
 
 def BuildPcUpdateMoney(char: Optional[Character]) -> bytes:
-    money = ToNonNegativeInt(char.money if char else 0, 0)
+    money = ClampCharacterMoney(char.money if char else 0)
     rp = GetCharacterRp(char) if char else 0
     w = PacketWriter()
     w.WriteU8(0)
@@ -835,22 +895,140 @@ def BuildPcUpdateMoney(char: Optional[Character]) -> bytes:
 
 
 def BuildPcUpdateExp(char: Optional[Character]) -> bytes:
+    curLevelExp, nextLevelExp = GetUserExpProgress(char)
+    relaxGauge = max(0, min(maxRelaxGauge, int(char.relaxGauge))) if char else 0
     w = PacketWriter()
     w.WriteU8(0)
     w.WriteU16(char.level if char else 1)
     w.WriteU32(char.exp if char else 0)
-    WriteU32Triplet(w, 0, 0, 0)
+    WriteU32Triplet(w, relaxGauge, curLevelExp, nextLevelExp)
     return BuildPacket(Packet.PcUpdateExp, w.ToBytes())
 
 
-def BuildPcUpdateSkill() -> bytes:
+def BuildPcUpdateCarExp(car: Optional[Car]) -> bytes:
+    curCarLevelExp, nextCarLevelExp = GetCarExpProgress(car)
     w = PacketWriter()
     w.WriteU8(0)
-    skillIds = (2, 3, 5, 8, 9, 10)
+    w.WriteU16(car.level if car else 1)
+    w.WriteU32(car.exp if car else 0)
+    w.WriteU32(curCarLevelExp)
+    w.WriteU32(nextCarLevelExp)
+    return BuildPacket(Packet.PcUpdateCarExp, w.ToBytes())
+
+
+def BuildPcUpdateBonusEvent(
+    isActive: bool = bonusTimeActive,
+    eventName: str = bonusTimeName,
+    expRate: float = bonusTimeExpRate,
+    rainRate: float = bonusTimeRainRate,
+) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU8(1 if isActive else 0)
+    w.WriteUtf16String(eventName)
+    w.WriteF32(float(expRate) if isActive else 1.0)
+    w.WriteF32(float(rainRate) if isActive else 1.0)
+    return BuildPacket(Packet.PcUpdateBonusEvent, w.ToBytes())
+
+
+def BuildPcMileageBonus(userExp: int, carExp: int) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU32(max(0, int(userExp)) & 0xFFFFFFFF)
+    w.WriteU32(max(0, int(carExp)) & 0xFFFFFFFF)
+    return BuildPacket(Packet.PcMileageBonus, w.ToBytes())
+
+
+def BuildPcUpdateSkill(char: Optional[Character] = None) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    skillIds = char.skills if char is not None else defaultSkills
     w.WriteU32(len(skillIds))
     for skillId in skillIds:
-        w.WriteU16(skillId)
+        w.WriteU16(int(skillId) & 0xFFFF)
     return BuildPacket(Packet.PcUpdateSkill, w.ToBytes())
+
+
+def BuildQuestInfo(entry: QuestEntry) -> bytes:
+    w = PacketWriter()
+    w.WriteU32(int(entry.questId) & 0xFFFFFFFF)
+    w.WriteUtf16String(entry.title or f"Quest #{entry.questId}")
+    w.WriteU8(0)
+    w.WriteUtf16String("")
+    w.WriteUtf16String("")
+    w.WriteUtf16String("")
+    w.WriteU16(0)
+    w.WriteU16(0)
+    w.WriteU32(0)
+    w.WriteU32(0)
+    w.WriteU32(0)
+    w.WriteU8(1 if entry.state else 0)
+    w.WriteU32(0)
+    return struct.pack("<I", Packet.QuestInfo) + w.ToBytes()
+
+
+def BuildPcUpdateQuestList(char: Optional[Character]) -> bytes:
+    activeQuests = char.activeQuests if char else []
+    completedQuests = char.completedQuests if char else []
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU32(len(activeQuests))
+    for entry in activeQuests:
+        w.WriteBytes(BuildQuestInfo(entry))
+    w.WriteU32(len(completedQuests))
+    for questId in completedQuests:
+        w.WriteU32(int(questId) & 0xFFFFFFFF)
+    return BuildPacket(Packet.PcUpdateQuestList, w.ToBytes())
+
+
+def BuildQrAbandon(questId: int) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU32(int(questId) & 0xFFFFFFFF)
+    return BuildPacket(Packet.QrAbandon, w.ToBytes())
+
+
+def ParsePqCheatCode(payload: bytes) -> Optional[tuple[int, int, int, int]]:
+    baseLen = PacketBaseLen(payload)
+    if len(payload) < baseLen + 14:
+        return None
+    code, param1, param2, param3 = struct.unpack_from("<HIII", payload, baseLen)
+    return code, param1, param2, param3
+
+
+def BuildPrCheatCode(result: int, message: str) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU8(int(result) & 0xFF)
+    w.WriteUtf16String(message)
+    return BuildPacket(Packet.PrCheatCode, w.ToBytes())
+
+
+def ParsePqUserStalk(payload: bytes) -> str:
+    r = PacketReader(payload)
+    r.SkipPacketBase()
+    return r.ReadUtf16String(64).strip()
+
+
+def BuildPrUserStalk(
+    result: int,
+    targetName: str,
+    targetCharId: int = 0,
+    regionId: int = 0,
+) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU8(int(result) & 0xFF)
+    w.WriteUtf16String(targetName)
+    w.WriteU32(int(targetCharId) & 0xFFFFFFFF)
+    w.WriteU16(int(regionId) & 0xFFFF)
+    return BuildPacket(Packet.PrUserStalk, w.ToBytes())
+
+
+def BuildPcStopUserStalk() -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    return BuildPacket(Packet.PcStopUserStalk, w.ToBytes())
 
 
 def BuildPrNewCharacter(success: bool, char: Optional[Character] = None) -> bytes:
@@ -1158,7 +1336,7 @@ def SellInventoryItemForCharacter(
 
     earnedMoney = sum(GetItemSellPrice(itemId) * qty for itemId, qty in removedItems)
     if earnedMoney > 0:
-        char.money = min(0x7FFFFFFF, char.money + earnedMoney)
+        AddCharacterMoney(char, earnedMoney)
     db.Save()
     return 0, earnedMoney, affectedOwners
 
@@ -1399,20 +1577,32 @@ def BuildPrMoveField(status: int = 0, fieldId: int = 0) -> bytes:
     return BuildPacket(Packet.PrMoveField, w.ToBytes())
 
 
-def SaveCharacterPosition(char: Optional[Character], payload: bytes) -> Optional[tuple[int, float, float, float, int]]:
+persistentFieldMapIds = frozenset((0x0000, 0x1001, 0x1002, 0x1003))
+
+
+def SaveCharacterPosition(
+    char: Optional[Character],
+    payload: bytes,
+    *,
+    saveNow: bool = False,
+) -> Optional[tuple[int, float, float, float, int]]:
     position = ParseFieldPosition(payload)
     if not char or position is None:
         return position
     fieldId, x, y, z, ignoredWarpFlag = position
     mapId = (fieldId >> 16) & 0xFFFF
-    from src.network.race_agent import raceHub
+    raceHub = GetRaceHub()
 
-    if mapId != 0 or raceHub.IsCharInRace(char.charId):
+    if mapId not in persistentFieldMapIds or raceHub.IsCharInRace(char.charId):
         return position
+    prevMapId = (char.townId >> 16) & 0xFFFF
     if fieldId:
         char.townId = fieldId
     char.lastX, char.lastY, char.lastZ = x, y, z
-    db.ScheduleSave()
+    if saveNow or prevMapId != mapId:
+        db.Save()
+    else:
+        db.ScheduleSave()
     return position
 
 
@@ -1423,16 +1613,26 @@ def ParsePlayCarMove(payload: bytes) -> int:
     return struct.unpack_from("<Q", payload, baseLen)[0]
 
 
-def ApplyPlayCarMove(char: Optional[Character], payload: bytes) -> tuple[int, int]:
+def ApplyPlayCarMove(char: Optional[Character], payload: bytes) -> tuple[int, int, int, int]:
     distanceDelta = ParsePlayCarMove(payload)
     if not char or distanceDelta <= 0 or distanceDelta > 100000:
-        return distanceDelta, 0
+        return distanceDelta, 0, 0, 0
     car = GetSelectedCar(char)
+    oldMileage = car.mileage if car else char.totalMileage
     if car:
         car.mileage += distanceDelta
     char.totalMileage += distanceDelta
-    db.ScheduleSave()
-    return distanceDelta, car.mileage if car else char.totalMileage
+    newMileage = car.mileage if car else char.totalMileage
+    baseUserExp, baseCarExp = ComputeMileageBonusExp(oldMileage, newMileage)
+    grantedUserExp = 0
+    grantedCarExp = 0
+    if baseUserExp > 0 or baseCarExp > 0:
+        grantedUserExp = AddUserExp(char, baseUserExp)
+        grantedCarExp = AddCarExp(car, baseCarExp)
+        db.Save()
+    else:
+        db.ScheduleSave()
+    return distanceDelta, newMileage, grantedUserExp, grantedCarExp
 
 
 def ParseSetLastTown(payload: bytes) -> int:
@@ -1452,8 +1652,6 @@ def SaveCharacterLastTown(char: Optional[Character], payload: bytes) -> int:
 
 def ParseUpdateMaxCombo(payload: bytes) -> tuple[int, int]:
     baseLen = PacketBaseLen(payload)
-    if len(payload) >= baseLen + 3:
-        return payload[baseLen], struct.unpack_from("<H", payload, baseLen + 1)[0]
     if len(payload) >= baseLen + 2:
         return 0, struct.unpack_from("<H", payload, baseLen)[0]
     return 1, 0
@@ -1461,12 +1659,13 @@ def ParseUpdateMaxCombo(payload: bytes) -> tuple[int, int]:
 
 def ApplyUpdateMaxCombo(char: Optional[Character], payload: bytes) -> tuple[int, int, int]:
     requestStatus, combo = ParseUpdateMaxCombo(payload)
-    if not char:
-        return 1, requestStatus, combo
+    if not char or requestStatus != 0:
+        return 0, requestStatus, combo
     if combo > char.combo:
         char.combo = combo
         db.Save()
-    return 0, requestStatus, char.combo or combo
+        return 1, requestStatus, char.combo
+    return 0, requestStatus, char.combo
 
 
 dealShopStocks: dict[tuple[int, int], int] = {}
@@ -1525,6 +1724,15 @@ def BuildPcAddDealClient(dealShopIds: list[int]) -> bytes:
         w.WriteU8(1)
         w.WriteU32(0)
     return BuildPacket(Packet.PcAddDealClient, w.ToBytes())
+
+
+def BuildPcDelDealClient(dealShopIds: list[int]) -> bytes:
+    w = PacketWriter()
+    w.WriteU8(0)
+    w.WriteU32(len(dealShopIds))
+    for dealShopId in dealShopIds:
+        w.WriteU64(MakeDealClientObjectId(dealShopId))
+    return BuildPacket(Packet.PcDelDealClient, w.ToBytes())
 
 
 def BuildPcAddLuckySpotPackets(entries: list[tuple[LuckySpotDef, int]]) -> list[bytes]:
@@ -1735,7 +1943,7 @@ def BuildDealItemLists(
 
     sellEntries: list[tuple[int, int, int, int, int]] = []
     for itemId in shop.sellItemIds:
-        price = ComputeDealBuyPrice(shop, itemId)
+        price = ComputeDealBuyPrice(itemId)
         if price <= 0:
             continue
         stock = GetDealShopStock(shop.dealShopId, itemId)
@@ -1771,8 +1979,8 @@ def BuyDealItemForCharacter(
         return 1, dealShopId, itemId, 0, 0, 0
 
     stock = GetDealShopStock(shop.dealShopId, itemId)
-    price = ComputeDealBuyPrice(shop, itemId)
-    if stock <= 0 or price <= 0 or char.money < price:
+    price = ComputeDealBuyPrice(itemId)
+    if stock <= 0 or price <= 0 or ClampCharacterMoney(char.money) < price:
         return 1, dealShopId, itemId, 0, stock, 0
 
     targetOwnerId = ResolveInventoryOwnerId(char, ownerId)
@@ -1810,7 +2018,7 @@ def BuyDealItemForCharacter(
             )
         )
 
-    char.money -= price
+    AddCharacterMoney(char, -price)
     remainingStock = SetDealShopStock(shop.dealShopId, itemId, stock - 1)
     db.Save()
     return 0, dealShopId, itemId, price, remainingStock, targetOwnerId
@@ -1819,11 +2027,11 @@ def BuyDealItemForCharacter(
 def SellDealItemForCharacter(
     char: Optional[Character],
     payload: bytes,
-) -> tuple[int, int, int, int, int, int]:
+) -> tuple[int, int, int, int, int, int, bool]:
     dealShopId, itemId, ownerId, slot, uniqueId = ParseDealSellItem(payload)
     shop = GetDealShop(dealShopId)
     if not char or not shop or not IsDealItem(itemId):
-        return 1, dealShopId, itemId, 0, 0, 0
+        return 1, dealShopId, itemId, 0, 0, 0, False
 
     targetOwnerId = ResolveInventoryOwnerId(char, ownerId)
     target = next(
@@ -1840,11 +2048,15 @@ def SellDealItemForCharacter(
         fallbackSlot = uniqueId & 0xFF
         target = FindItemByUniquePair(char, fallbackSlot, itemId)
     if target is None:
-        return 1, dealShopId, itemId, 0, 0, 0
+        return 1, dealShopId, itemId, 0, 0, 0, False
 
     sellPrice, profit, charExp, carExp = ComputeDealSellQuote(shop, itemId)
     if sellPrice <= 0:
-        return 1, dealShopId, itemId, 0, 0, 0
+        return 1, dealShopId, itemId, 0, 0, 0, False
+
+    basePrice = max(0, sellPrice - profit)
+    bonusProfit = ApplyRainBonus(profit)
+    finalSellPrice = basePrice + bonusProfit
 
     actualOwnerId = target.ownerId or char.charId
     if target.count > 1:
@@ -1852,15 +2064,70 @@ def SellDealItemForCharacter(
     else:
         char.inventory.remove(target)
 
-    char.money = min(0x7FFFFFFF, char.money + sellPrice)
-    char.exp += charExp
+    AddCharacterMoney(char, finalSellPrice)
     selectedCar = GetSelectedCar(char)
-    if selectedCar:
-        selectedCar.exp += carExp
+    ignoredUserExp, ignoredCarExp, usedRelax = GrantExpWithBonuses(
+        char,
+        selectedCar,
+        charExp,
+        carExp,
+        applyBonusTime=True,
+        applyRelax=True,
+    )
     if itemId in shop.sellItemIds:
         SetDealShopStock(shop.dealShopId, itemId, GetDealShopStock(shop.dealShopId, itemId) + 1)
     db.Save()
-    return 0, dealShopId, itemId, sellPrice, profit, actualOwnerId
+    return 0, dealShopId, itemId, finalSellPrice, bonusProfit, actualOwnerId, usedRelax
+
+
+def AddCheatItemToCharacter(char: Character, itemId: int) -> bool:
+    resolvedItemId = int(itemId)
+    if resolvedItemId <= 0:
+        return False
+    targetOwnerId = char.charId
+    if IsDealItem(resolvedItemId):
+        maxStack = GetDealItemMaxStack(resolvedItemId)
+        for existing in char.inventory:
+            if (
+                existing.itemId == resolvedItemId
+                and (existing.ownerId or char.charId) == targetOwnerId
+                and existing.count < maxStack
+            ):
+                existing.count += 1
+                return True
+    freeSlot = FindFirstFreeSlot(char, targetOwnerId)
+    if freeSlot is None:
+        return False
+    maxEndurance = GetItemMaxEndurance(resolvedItemId, defaultItemEndurance)
+    opt1, opt2, opt3 = RollItemOptions(resolvedItemId) if CanRollOptions(resolvedItemId) else (0, 0, 0)
+    char.inventory.append(
+        InventoryItem(
+            slot=freeSlot,
+            itemId=resolvedItemId,
+            count=1,
+            ownerId=targetOwnerId,
+            option1=opt1,
+            option2=opt2,
+            option3=opt3,
+            endurance=maxEndurance,
+            maxEndurance=maxEndurance,
+        )
+    )
+    return True
+
+
+activeGameSessions: set["GameSession"] = set()
+
+
+def FindOnlineGameSessionByCharId(charId: int) -> Optional["GameSession"]:
+    if charId <= 0:
+        return None
+    for session in list(activeGameSessions):
+        if session.writer.is_closing():
+            continue
+        if session.character and session.character.charId == charId:
+            return session
+    return None
 
 
 class GameSession:
@@ -1873,7 +2140,10 @@ class GameSession:
         self.pendingCharacterName: Optional[str] = None
         self.pendingCashBuy: Optional[tuple[CashStock, int, list[tuple[int, int]]]] = None
         self.gameAgentListSent = False
+        self.bonusEventSent = False
         self.dealFieldSpawned = False
+        self.currentFieldId = 0
+        self.stalkingCharId = 0
         self.spawnedLuckySpots: dict[int, int] = {}
         self.luckySpotCooldowns: dict[int, float] = {}
         peer = writer.get_extra_info("peername")
@@ -1884,13 +2154,17 @@ class GameSession:
             raise ConnectionResetError(f"connection already closing for {self.peer}")
         self.writer.write(data)
 
-    def ResolveActiveAccount(self) -> Optional[Account]:
+    def ResolveActiveAccount(self, *, forceReload: bool = False) -> Optional[Account]:
         if not self.account:
             return None
-        liveAccount = db.GetAccount(self.account.accountId)
+        liveAccount = db.GetAccount(self.account.accountId, forceReload=forceReload)
         if liveAccount is not None:
             self.account = liveAccount
         return self.account
+
+    def IsAdminSession(self) -> bool:
+        account = self.ResolveActiveAccount(forceReload=True)
+        return bool(account and int(account.accountState) == adminAccountState)
 
     def ResolveActiveCharacter(self) -> Optional[Character]:
         char = self.character
@@ -1904,19 +2178,29 @@ class GameSession:
             self.character = char
         return char
 
-    def WriteSkillUpdate(self, reason: str) -> None:
+    def WriteSkillUpdate(self, reason: str, char: Optional[Character] = None) -> None:
+        targetChar = char or self.character
         try:
-            response = BuildPcUpdateSkill()
+            response = BuildPcUpdateSkill(targetChar)
             self.Send(response)
         except Exception as err:
             logger.exception("Failed to send PcUpdateSkill for %s: %s", self.peer, err)
             return
         logger.info(
-            "SENT PcUpdateSkill on game socket reason=%s responseLen=%d to %s",
+            "SENT PcUpdateSkill on game socket reason=%s count=%d responseLen=%d to %s",
             reason,
+            len(targetChar.skills) if targetChar is not None else len(defaultSkills),
             len(response),
             self.peer,
         )
+
+    def SendQuestState(self, char: Optional[Character]) -> None:
+        if not char or self.writer.is_closing():
+            return
+        try:
+            self.Send(BuildPcUpdateQuestList(char))
+        except (ConnectionResetError, BrokenPipeError):
+            pass
 
     def WriteInventoryUpdate(self, reason: str, char: Optional[Character] = None) -> None:
         char = char or self.character or db.LatestCharacter()
@@ -1955,26 +2239,13 @@ class GameSession:
             self.peer,
         )
 
-    async def SendInventoryUpdate(self, reason: str, char: Optional[Character] = None) -> None:
-        self.WriteInventoryUpdate(reason, char)
-        if not self.writer.is_closing():
-            await self.writer.drain()
-
     def SendGameAgentList(self, reason: str) -> bool:
         if self.gameAgentListSent:
             return False
         if self.writer.is_closing():
             logger.info("SKIP PcGameAgentList reason=%s: connection closing for %s", reason, self.peer)
             return False
-        from src.network.chat_agent import GetChatAgentId
-        from src.network.messenger_agent import GetMessengerAgentId
-        from src.network.race_agent import GetRaceAgentId
-        from src.network.traffic_agent import GetTrafficAgentId
-
-        raceAgentId = GetRaceAgentId()
-        trafficId = GetTrafficAgentId()
-        chatId = GetChatAgentId()
-        messengerId = GetMessengerAgentId()
+        raceAgentId, trafficId, chatId, messengerId = ResolveGameAgentIds()
         agentList = BuildPcGameAgentList(
             raceAgentId=raceAgentId,
             trafficAgentId=trafficId,
@@ -1995,6 +2266,20 @@ class GameSession:
             trafficId,
             chatId,
             messengerId,
+            self.peer,
+        )
+        return True
+
+    def SendBonusEventState(self, reason: str) -> bool:
+        if not bonusTimeActive or self.bonusEventSent or self.writer.is_closing():
+            return False
+        self.Send(BuildPcUpdateBonusEvent())
+        self.bonusEventSent = True
+        logger.info(
+            "SENT PcUpdateBonusEvent reason=%s expRate=%.2f rainRate=%.2f to %s",
+            reason,
+            bonusTimeExpRate,
+            bonusTimeRainRate,
             self.peer,
         )
         return True
@@ -2085,18 +2370,16 @@ class GameSession:
                 len(response),
                 self.peer,
             )
-            self.WriteSkillUpdate("selectCharacter")
+            self.WriteSkillUpdate("selectCharacter", char)
             self.WriteInventoryUpdate("selectCharacter", char)
             self.SendDealState(char, spawnWorld=False)
+            self.SendQuestState(char)
+            self.bonusEventSent = False
+            self.SendBonusEventState("selectCharacter")
             if self.writer.is_closing():
                 return
             if self.account:
-                try:
-                    from src.network.udp_server import UpdateUdpEnterKey
-
-                    UpdateUdpEnterKey(self.account.accountId, "selectCharacter")
-                except Exception:
-                    logger.debug("Could not arm UDP enter key after select", exc_info=True)
+                ArmUdpEnterKey(self.account.accountId, "selectCharacter")
             self.SendGameAgentList("selectCharacter")
         except (ConnectionResetError, BrokenPipeError):
             logger.info("Select character response aborted: connection lost for %s", self.peer)
@@ -2140,6 +2423,7 @@ class GameSession:
 
     async def Run(self) -> None:
         logger.info("Client connected: %s", self.peer)
+        activeGameSessions.add(self)
         try:
             firstAccept = BuildPcFirstAccept()
             self.Send(firstAccept)
@@ -2165,8 +2449,19 @@ class GameSession:
         except Exception as err:
             logger.exception("Session error (%s): %s", self.peer, err)
         finally:
+            activeGameSessions.discard(self)
+            self.stalkingCharId = 0
             if self.character:
-                db.FlushDirty()
+                disconnectedCharId = self.character.charId
+                for other in list(activeGameSessions):
+                    if other.stalkingCharId == disconnectedCharId:
+                        other.stalkingCharId = 0
+                        try:
+                            other.Send(BuildPcStopUserStalk())
+                        except (ConnectionResetError, BrokenPipeError):
+                            pass
+                MarkCharacterLogout(self.character)
+                db.Save()
             logger.info("Client disconnected: %s", self.peer)
             self.writer.close()
 
@@ -2230,6 +2525,7 @@ class GameSession:
             self.OnEnterField(payload)
         elif packetType == Packet.PqLeaveField:
             self.dealFieldSpawned = False
+            self.currentFieldId = 0
             self.ClearLuckySpots(sendDelete=False)
             logger.info("PqLeaveField on game socket from %s", self.peer)
         elif packetType == Packet.GoqEatLuckySpot:
@@ -2246,6 +2542,14 @@ class GameSession:
             self.OnDealPickItem(payload)
         elif packetType == Packet.PqGetDealQuest:
             self.OnGetDealQuest(payload)
+        elif packetType == Packet.QqAbandon:
+            self.OnAbandonQuest(payload)
+        elif packetType == Packet.PqCheatCode:
+            self.OnCheatCode(payload)
+        elif packetType == Packet.PqUserStalk:
+            self.OnUserStalk(payload)
+        elif packetType == Packet.PqStopUserStalk:
+            self.OnStopUserStalk()
         elif packetType == Packet.PqEnterChannel:
             self.OnEnterChannel(payload)
         elif packetType == Packet.PcChatMsg:
@@ -2299,21 +2603,17 @@ class GameSession:
         response = BuildPrUserLogin(self.account, self.account is not None)
         self.Send(response)
         logger.info(
-            "SENT PrUserLogin len=%d class=0x%08X success=%s accountId=%s to %s",
+            "SENT PrUserLogin len=%d class=0x%08X success=%s accountId=%s accountState=%s to %s",
             len(response),
             Packet.PrUserLogin,
             self.account is not None,
             self.account.accountId if self.account else None,
+            self.account.accountState if self.account else None,
             self.peer,
         )
         if self.account:
             NotifyBillingActiveAccount(self.account.accountId)
-            try:
-                from src.network.udp_server import UpdateUdpEnterKey
-
-                UpdateUdpEnterKey(self.account.accountId, "prUserLogin")
-            except Exception:
-                logger.debug("Could not arm UDP enter key after PrUserLogin", exc_info=True)
+            ArmUdpEnterKey(self.account.accountId, "prUserLogin")
 
         if self.account and self.account.characters:
             self.SendExistingCharacterList()
@@ -2354,7 +2654,7 @@ class GameSession:
                 self.SendNewCharacterReply(False, None, "duplicateName")
             return
 
-        char = db.CreateCharacter(account, name, defaultCombo, defaultUnknownValue)
+        char = db.CreateCharacter(account, name, defaultCombo, defaultPcBangProfile)
         account.selectedCharId = char.charId
         self.character = char
         self.pendingCharacterName = None
@@ -2379,6 +2679,14 @@ class GameSession:
         if char:
             account.selectedCharId = char.charId
             self.character = char
+            gainedRelax = ApplyOfflineRelaxGain(char)
+            if gainedRelax > 0:
+                logger.info(
+                    "Applied offline relax gain charId=%d gained=%d relaxGauge=%d",
+                    char.charId,
+                    gainedRelax,
+                    char.relaxGauge,
+                )
             NotifyBillingActiveAccount(account.accountId)
             db.Save()
             self.SendSelectCharacterReply(charId, char)
@@ -2746,14 +3054,17 @@ class GameSession:
         position = SaveCharacterPosition(char, payload)
         if position is not None:
             fieldId, x, y, z, warpFlag = position
+            self.currentFieldId = fieldId
             mapId = (fieldId >> 16) & 0xFFFF
-            from src.network.race_agent import raceHub
+            raceHub = GetRaceHub()
 
             inSeoulTown = mapId == 0 and not (char and raceHub.IsCharInRace(char.charId))
             if inSeoulTown and not self.dealFieldSpawned and char and char.dealClients:
                 self.SendDealState(char, spawnWorld=True)
             self.SyncLuckySpots(x, y, inSeoulTown=inSeoulTown)
             if warpFlag:
+                if char:
+                    GetTrafficWorld().ClearLiveMotionForChar(char.charId)
                 self.Send(BuildPrMoveField(0, fieldId))
             logger.debug(
                 "PqMoveField selectedId=%s fieldId=0x%X x=%.3f y=%.3f z=%.3f warp=%d from %s",
@@ -2768,7 +3079,21 @@ class GameSession:
 
     def OnPlayCarMove(self, payload: bytes) -> None:
         char = self.ResolveActiveCharacter()
-        distanceDelta, totalMileage = ApplyPlayCarMove(char, payload)
+        distanceDelta, totalMileage, bonusUserExp, bonusCarExp = ApplyPlayCarMove(char, payload)
+        if char and (bonusUserExp > 0 or bonusCarExp > 0):
+            selectedCar = GetSelectedCar(char)
+            self.Send(BuildPcUpdateExp(char))
+            if selectedCar:
+                self.Send(BuildPcUpdateCarExp(selectedCar))
+            self.Send(BuildPcMileageBonus(bonusUserExp, bonusCarExp))
+            logger.info(
+                "PcMileageBonus charId=%d mileage=%dm userExp=%d carExp=%d to %s",
+                char.charId,
+                totalMileage,
+                bonusUserExp,
+                bonusCarExp,
+                self.peer,
+            )
         logger.debug(
             "PcPlayCarMove selectedId=%s delta=%d mileage=%d from %s",
             char.charId if char else None,
@@ -2804,12 +3129,15 @@ class GameSession:
 
     def OnEnterField(self, payload: bytes) -> None:
         fieldId = ReadBaseU32(payload)
-        response = BuildPrEnterField(True, fieldId or 1)
+        self.currentFieldId = fieldId
+        response = BuildPrEnterField(True, 0, 1)
         self.Send(response)
         self.SendGameAgentList("enterField")
+        self.SendBonusEventState("enterField")
         char = self.ResolveActiveCharacter()
+        SaveCharacterPosition(char, payload, saveNow=True)
         mapId = (fieldId >> 16) & 0xFFFF
-        from src.network.race_agent import raceHub
+        raceHub = GetRaceHub()
 
         inSeoulTown = mapId == 0 and not (char and raceHub.IsCharInRace(char.charId))
         self.ClearLuckySpots(sendDelete=False)
@@ -2844,7 +3172,8 @@ class GameSession:
 
         coinType, scaleTier, amount = RollLuckySpotReward(spawnedCoinType, grade)
         if coinType == luckySpotCoinRain:
-            char.money += amount
+            amount = ApplyRainBonus(amount)
+            AddCharacterMoney(char, amount)
             db.ScheduleSave()
             self.Send(BuildGorEatLuckySpot(objectId, True, coinType, scaleTier, amount))
             self.Send(BuildPcUpdateMoney(char))
@@ -2870,6 +3199,9 @@ class GameSession:
         self.character = liveChar
         self.Send(BuildPcUpdateMoney(liveChar))
         self.Send(BuildPcUpdateExp(liveChar))
+        selectedCar = GetSelectedCar(liveChar)
+        if selectedCar:
+            self.Send(BuildPcUpdateCarExp(selectedCar))
         logger.debug(
             "PqUpdateCharacterState synced charId=%d money=%d exp=%d rp=%d to %s",
             liveChar.charId,
@@ -2931,11 +3263,16 @@ class GameSession:
 
     def OnDealSellItem(self, payload: bytes) -> None:
         char = self.ResolveActiveCharacter()
-        status, dealShopId, itemId, sellPrice, profit, ownerId = SellDealItemForCharacter(char, payload)
+        status, dealShopId, itemId, sellPrice, profit, ownerId, usedRelax = SellDealItemForCharacter(char, payload)
         if status == 0 and char:
+            selectedCar = GetSelectedCar(char)
             self.Send(BuildPcUpdateInventory(char, ownerId))
             self.Send(BuildPcUpdateMoney(char))
             self.Send(BuildPcUpdateExp(char))
+            if selectedCar:
+                self.Send(BuildPcUpdateCarExp(selectedCar))
+            if usedRelax:
+                NotifyRelaxBonus(char.charId)
         self.Send(BuildPrDealSellItem(status, itemId, sellPrice, profit))
         logger.info(
             "PqDealSellItem shopId=%d itemId=%d status=%d price=%d profit=%d ownerId=%d selectedId=%s to %s",
@@ -2957,9 +3294,240 @@ class GameSession:
         dealShopId = ReadBaseU32(payload)
         self.Send(BuildPrGetDealQuest(dealShopId))
 
-    def OnChatMsg(self, payload: bytes) -> None:
-        from src.network.chat_agent import BuildPcChatMsg, ParsePcChatMsg, chatHub
+    def OnAbandonQuest(self, payload: bytes) -> None:
+        questId = ReadBaseU32(payload)
+        char = self.ResolveActiveCharacter()
+        if char and questId > 0:
+            before = len(char.activeQuests)
+            char.activeQuests = [entry for entry in char.activeQuests if entry.questId != questId]
+            if len(char.activeQuests) != before:
+                db.Save()
+        self.Send(BuildQrAbandon(questId))
+        logger.info(
+            "QqAbandon questId=%d selectedId=%s to %s",
+            questId,
+            char.charId if char else None,
+            self.peer,
+        )
 
+    def OnCheatCode(self, payload: bytes) -> None:
+        parsed = ParsePqCheatCode(payload)
+        if parsed is None:
+            self.Send(BuildPrCheatCode(1, "Invalid cheat packet."))
+            return
+        code, param1, param2, param3 = parsed
+        if not self.IsAdminSession():
+            self.Send(BuildPrCheatCode(1, "Permission denied. (AccountState=255 required)"))
+            logger.warning(
+                "Rejected PqCheatCode code=%d param1=%d param2=%d from non-admin %s",
+                code,
+                param1,
+                param2,
+                self.peer,
+            )
+            return
+        char = self.ResolveActiveCharacter()
+        if not char:
+            self.Send(BuildPrCheatCode(1, "No active character."))
+            return
+
+        if code == cheatCodeUserLevel:
+            if param1 <= 0:
+                self.Send(BuildPrCheatCode(1, "Invalid user level."))
+                return
+            char.level = max(1, min(maxCharacterLevel, int(param1)))
+            char.exp = 0
+            db.Save()
+            self.Send(BuildPcUpdateExp(char))
+            self.Send(BuildPrCheatCode(0, f"UserLevel -> {char.level}"))
+        elif code == cheatCodeCarLevel:
+            car = GetSelectedCar(char)
+            if not car:
+                self.Send(BuildPrCheatCode(1, "No selected car."))
+                return
+            if param1 <= 0:
+                self.Send(BuildPrCheatCode(1, "Invalid car level."))
+                return
+            car.level = max(1, min(maxCarLevel, int(param1)))
+            car.exp = 0
+            db.Save()
+            self.Send(BuildPcUpdateCarExp(car))
+            self.Send(BuildPrCheatCode(0, f"CarLevel -> {car.level}"))
+        elif code == cheatCodeRain:
+            delta = struct.unpack("<i", struct.pack("<I", param1 & 0xFFFFFFFF))[0]
+            AddCharacterMoney(char, delta)
+            db.Save()
+            self.Send(BuildPcUpdateMoney(char))
+            signText = f"+ {delta}" if delta >= 0 else f"- {abs(delta)}"
+            self.Send(BuildPrCheatCode(0, f"Rain {signText} -> {char.money}"))
+        elif code == cheatCodeItem:
+            itemId = int(param1)
+            if itemId <= 0:
+                self.Send(BuildPrCheatCode(1, f"Can't find the item [{itemId}]."))
+                return
+            if not AddCheatItemToCharacter(char, itemId):
+                self.Send(BuildPrCheatCode(1, f"Inventory is full. Failed to create item [{itemId}]."))
+                return
+            db.Save()
+            self.Send(BuildPcUpdateInventory(char, char.charId))
+            self.Send(BuildPrCheatCode(0, f"Item [{itemId}] is added."))
+        elif code == cheatCodeQuestDelete:
+            questId = int(param1)
+            if questId <= 0:
+                self.Send(BuildPrCheatCode(1, "Can't find the quest."))
+                return
+            beforeActive = len(char.activeQuests)
+            beforeCompleted = len(char.completedQuests)
+            char.activeQuests = [entry for entry in char.activeQuests if entry.questId != questId]
+            char.completedQuests = [qid for qid in char.completedQuests if qid != questId]
+            if len(char.activeQuests) == beforeActive and len(char.completedQuests) == beforeCompleted:
+                self.Send(BuildPrCheatCode(1, f"Can't find the quest [{questId}]."))
+                return
+            db.Save()
+            self.Send(BuildPcUpdateQuestList(char))
+            self.Send(BuildPrCheatCode(0, f"Quest [{questId}] is deleted."))
+        elif code == cheatCodeQuestComplete:
+            questId = int(param1)
+            if questId <= 0:
+                self.Send(BuildPrCheatCode(1, "Can't find the quest."))
+                return
+            char.activeQuests = [entry for entry in char.activeQuests if entry.questId != questId]
+            if questId not in char.completedQuests:
+                char.completedQuests.append(questId)
+            db.Save()
+            self.Send(BuildPcUpdateQuestList(char))
+            self.Send(BuildPrCheatCode(0, f"Quest [{questId}] is completed."))
+        elif code == cheatCodeQuestStart:
+            questId = int(param1)
+            if questId <= 0:
+                self.Send(BuildPrCheatCode(1, "Can't find the quest."))
+                return
+            char.completedQuests = [qid for qid in char.completedQuests if qid != questId]
+            existingQuest = next((entry for entry in char.activeQuests if entry.questId == questId), None)
+            if existingQuest is not None:
+                existingQuest.state = 0
+            else:
+                char.activeQuests.append(QuestEntry(questId=questId, state=0, title=f"Quest #{questId}"))
+            db.Save()
+            self.Send(BuildPcUpdateQuestList(char))
+            self.Send(BuildPrCheatCode(0, f"Quest [{questId}] is started."))
+        elif code == cheatCodeQuestObjectiveComplete:
+            questId = int(param1)
+            existingQuest = next((entry for entry in char.activeQuests if entry.questId == questId), None)
+            if existingQuest is None:
+                self.Send(BuildPrCheatCode(1, f"Can't find the quest [{questId}]."))
+                return
+            existingQuest.state = 1
+            db.Save()
+            self.Send(BuildPcUpdateQuestList(char))
+            self.Send(BuildPrCheatCode(0, "Current Sequence Completed."))
+        elif code == cheatCodeDealClient:
+            shopId = int(param1)
+            isDelete = param2 != 0
+            if isDelete:
+                if shopId not in char.dealClients:
+                    self.Send(BuildPrCheatCode(1, f"DealClient [{shopId}] not found."))
+                    return
+                char.dealClients = [sid for sid in char.dealClients if sid != shopId]
+                db.Save()
+                self.Send(BuildPcUpdateDealClient(char.dealClients))
+                if self.dealFieldSpawned:
+                    self.Send(BuildPcDelDealClient([shopId]))
+                self.Send(BuildPrCheatCode(0, f"DealClient [{shopId}] removed."))
+            else:
+                shop = GetDealShop(shopId)
+                if shop is None:
+                    self.Send(BuildPrCheatCode(1, f"Invalid DealClient [{shopId}]."))
+                    return
+                if shopId not in char.dealClients:
+                    char.dealClients.append(shopId)
+                    db.Save()
+                self.Send(BuildPcUpdateDealClient(char.dealClients))
+                if self.dealFieldSpawned:
+                    self.Send(BuildPcAddDealClient([shopId]))
+                self.Send(BuildPrCheatCode(0, f"DealClient [{shopId}] ({shop.name}) added."))
+        elif code == cheatCodeDealItem:
+            itemId = int(param1)
+            isDelete = param2 != 0
+            if isDelete:
+                if itemId not in char.dealItems:
+                    self.Send(BuildPrCheatCode(1, f"DealItem [{itemId}] not found."))
+                    return
+                char.dealItems = [iid for iid in char.dealItems if iid != itemId]
+                db.Save()
+                self.Send(BuildPcUpdateDealItem(char.dealItems))
+                self.Send(BuildPrCheatCode(0, f"DealItem [{itemId}] removed."))
+            else:
+                if not IsDealItem(itemId):
+                    self.Send(BuildPrCheatCode(1, f"Invalid DealItem [{itemId}]."))
+                    return
+                if itemId not in char.dealItems:
+                    char.dealItems.append(itemId)
+                    db.Save()
+                self.Send(BuildPcUpdateDealItem(char.dealItems))
+                self.Send(BuildPrCheatCode(0, f"DealItem [{itemId}] added."))
+        elif code == cheatCodeSkill:
+            skillId = int(param1)
+            if not (1 <= skillId <= 0xFFFF):
+                self.Send(BuildPrCheatCode(1, f"Invalid skill [{skillId}]."))
+                return
+            if skillId not in char.skills:
+                char.skills.append(skillId)
+                db.Save()
+            self.WriteSkillUpdate("cheatCode", char)
+            self.Send(BuildPrCheatCode(0, f"Skill [{skillId}] added."))
+        else:
+            self.Send(BuildPrCheatCode(1, f"Unknown cheat code [{code}]."))
+
+        logger.info(
+            "PqCheatCode code=%d param1=%d param2=%d param3=%d charId=%d to %s",
+            code,
+            param1,
+            param2,
+            param3,
+            char.charId,
+            self.peer,
+        )
+
+    def OnUserStalk(self, payload: bytes) -> None:
+        targetName = ParsePqUserStalk(payload)
+        if not self.IsAdminSession():
+            self.Send(BuildPrUserStalk(stalkResultFailed, targetName))
+            return
+        if not targetName:
+            self.Send(BuildPrUserStalk(stalkResultNotFound, targetName))
+            return
+        targetChar = db.GetCharacterByName(targetName, forceReload=True)
+        if targetChar is None:
+            self.Send(BuildPrUserStalk(stalkResultNotFound, targetName))
+            return
+        targetSession = FindOnlineGameSessionByCharId(targetChar.charId)
+        if targetSession is None:
+            self.Send(BuildPrUserStalk(stalkResultOffline, targetChar.name))
+            return
+        if targetSession is self:
+            self.Send(BuildPrUserStalk(stalkResultFailed, targetChar.name))
+            return
+        selfRegion = (self.currentFieldId >> 16) & 0xFFFF
+        targetRegion = (targetSession.currentFieldId >> 16) & 0xFFFF
+        if self.currentFieldId and targetSession.currentFieldId and selfRegion != targetRegion:
+            self.Send(BuildPrUserStalk(stalkResultDiffRegion, targetChar.name, targetChar.charId, targetRegion))
+            return
+        self.stalkingCharId = targetChar.charId
+        self.Send(BuildPrUserStalk(stalkResultOk, targetChar.name, targetChar.charId, targetRegion))
+        logger.info(
+            "PqUserStalk target=%r targetCharId=%d region=%d from %s",
+            targetChar.name,
+            targetChar.charId,
+            targetRegion,
+            self.peer,
+        )
+
+    def OnStopUserStalk(self) -> None:
+        self.stalkingCharId = 0
+        logger.info("PqStopUserStalk from %s", self.peer)
+
+    def OnChatMsg(self, payload: bytes) -> None:
         parsed = ParsePcChatMsg(payload)
         if parsed is None:
             return
@@ -2989,6 +3557,7 @@ class GameSession:
         )
         self.Send(BuildPrEnterChannel(True, channelId=1))
         self.SendGameAgentList("enterChannel")
+        self.SendBonusEventState("enterChannel")
 
 
 async def StartGameServer(host: str = "0.0.0.0", port: int = 2180):

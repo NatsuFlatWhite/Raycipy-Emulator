@@ -9,11 +9,16 @@ frameHeaderSize = 4
 classIdSize = 4
 maxPayloadSize = 1024 * 1024
 raycityVersion = 0x052D
-serverTickOrigin = time.monotonic() - 60.0
+
+u16Struct = struct.Struct("<H")
+u32Struct = struct.Struct("<I")
+u32PairStruct = struct.Struct("<II")
+u64Struct = struct.Struct("<Q")
+f32Struct = struct.Struct("<f")
 
 
 def GetServerTickMs() -> int:
-    return int((time.monotonic() - serverTickOrigin) * 1000.0) & 0x7FFFFFFF
+    return int(time.monotonic() * 1000.0) & 0xFFFFFFFF
 
 
 def PacketBaseLen(payload: bytes) -> int:
@@ -69,12 +74,11 @@ prTimeSyncId = ComputeClassId("PrTimeSync")
 
 
 def BuildObjectPayload(classId: int, body: bytes = b"") -> bytes:
-    return struct.pack("<I", classId) + body
+    return u32Struct.pack(classId) + body
 
 
 def BuildPacket(classId: int, body: bytes = b"") -> bytes:
-    payload = BuildObjectPayload(classId, body)
-    return struct.pack("<I", len(payload)) + payload
+    return u32PairStruct.pack(classIdSize + len(body), classId) + body
 
 
 def BuildPcFirstAccept() -> bytes:
@@ -124,8 +128,10 @@ def BuildPrEnterChannel(success: bool = True, channelId: int = 1) -> bytes:
     return BuildPacket(prEnterChannelId, w.ToBytes())
 
 
-def BuildPrEnterField(success: bool = True, enterKey: int = 1) -> bytes:
-    body = b"\x00" + struct.pack("<II", enterKey if success else 0, 0 if success else 1)
+def BuildPrEnterField(success: bool = True, townIndex: int = 0, townCount: int = 1) -> bytes:
+    resolvedIndex = max(0, int(townIndex)) if success else 0
+    resolvedCount = max(1, int(townCount)) if success else 0
+    body = b"\x00" + struct.pack("<II", resolvedIndex & 0xFFFFFFFF, resolvedCount & 0xFFFFFFFF)
     return BuildPacket(prEnterFieldId, body)
 
 
@@ -147,21 +153,28 @@ class PacketBuffer:
         self.buffer.extend(data)
 
     def ReadPackets(self) -> Iterator[tuple[int, bytes]]:
-        while len(self.buffer) >= frameHeaderSize:
-            payloadLen = struct.unpack_from("<I", self.buffer)[0]
-            if payloadLen < classIdSize or payloadLen > maxPayloadSize:
-                del self.buffer[0]
-                continue
+        buf = self.buffer
+        offset = 0
+        try:
+            while len(buf) - offset >= frameHeaderSize:
+                payloadLen = u32Struct.unpack_from(buf, offset)[0]
+                if payloadLen < classIdSize or payloadLen > maxPayloadSize:
+                    offset += 1
+                    continue
 
-            totalLen = frameHeaderSize + payloadLen
-            if len(self.buffer) < totalLen:
-                break
+                totalLen = frameHeaderSize + payloadLen
+                if len(buf) - offset < totalLen:
+                    break
 
-            payload = bytes(self.buffer[frameHeaderSize:totalLen])
-            classId = struct.unpack_from("<I", payload)[0]
-            body = payload[classIdSize:]
-            del self.buffer[:totalLen]
-            yield classId, body
+                classId = u32Struct.unpack_from(buf, offset + frameHeaderSize)[0]
+                bodyStart = offset + frameHeaderSize + classIdSize
+                bodyEnd = offset + totalLen
+                body = bytes(buf[bodyStart:bodyEnd])
+                offset = bodyEnd
+                yield classId, body
+        finally:
+            if offset:
+                del buf[:offset]
 
 
 class PacketReader:
@@ -182,14 +195,14 @@ class PacketReader:
     def ReadU16(self, default: int = 0) -> int:
         if self.Remaining() < 2:
             return default
-        value = struct.unpack_from("<H", self.data, self.pos)[0]
+        value = u16Struct.unpack_from(self.data, self.pos)[0]
         self.pos += 2
         return value
 
     def ReadU32(self, default: int = 0) -> int:
         if self.Remaining() < 4:
             return default
-        value = struct.unpack_from("<I", self.data, self.pos)[0]
+        value = u32Struct.unpack_from(self.data, self.pos)[0]
         self.pos += 4
         return value
 
@@ -222,27 +235,27 @@ class PacketWriter:
         self.buffer = bytearray()
 
     def WriteU8(self, value: int) -> None:
-        self.buffer += struct.pack("B", value)
+        self.buffer.append(value & 0xFF)
 
     def WriteU16(self, value: int) -> None:
-        self.buffer += struct.pack("<H", value)
+        self.buffer.extend(u16Struct.pack(value))
 
     def WriteU32(self, value: int) -> None:
-        self.buffer += struct.pack("<I", value)
+        self.buffer.extend(u32Struct.pack(value))
 
     def WriteU64(self, value: int) -> None:
-        self.buffer += struct.pack("<Q", value)
+        self.buffer.extend(u64Struct.pack(value))
 
     def WriteF32(self, value: float) -> None:
-        self.buffer += struct.pack("<f", value)
+        self.buffer.extend(f32Struct.pack(value))
 
     def WriteBytes(self, data: bytes) -> None:
-        self.buffer += data
+        self.buffer.extend(data)
 
     def WriteUtf16String(self, text: str) -> None:
         encoded = text.encode("utf-16le", errors="replace")
-        self.WriteU32(len(encoded) // 2)
-        self.WriteBytes(encoded)
+        self.buffer.extend(u32Struct.pack(len(encoded) // 2))
+        self.buffer.extend(encoded)
 
     def ToBytes(self) -> bytes:
         return bytes(self.buffer)

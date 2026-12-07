@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.game.database import Character, db
-from src.packets.packet_registry import GetPacketName, Packet
+from src.packets.packet_registry import ComputeClassId, GetPacketName, Packet
 from src.packets.protocol import (
     BuildPacket,
     BuildPrEnterField,
@@ -45,19 +45,41 @@ stateStopped = "stopped"
 
 gridCellSize = 250.0
 invGridCellSize = 1.0 / gridCellSize
-worldCarTarget = 1600
-worldMinSpacing = 32.0
+worldCarTarget = 4200
+worldMinSpacing = 20.0
 aoiEnterRadius = 480.0
-aoiLeaveRadius = 600.0
-recycleSafeRadius = 550.0
-maxTrackedCarsPerSession = 40
+aoiLeaveRadius = 700.0
+recycleSafeRadius = 680.0
+maxTrackedCarsPerSession = 84
 worldTickIntervalSec = 0.2
-gridRebuildIntervalTicks = 5
-clockLeadSec = 0.03
+gridRebuildIntervalTicks = 2
+clockLeadSec = 0.12
 
-signalGreenSec = 14.0
-signalYellowSec = 2.5
-signalAllRedSec = 1.5
+safeNoEvictRadius = 160.0
+maxLookAheadMeters = 150.0
+lookAheadTimeSec = 2.0
+movingSpeedThresholdMps = 5.0
+farBehindReleaseMeters = 220.0
+behindEnterHysteresisMeters = 190.0
+evictScoreHysteresis = 40.0
+liveMotionMaxAgeSec = 6.0
+liveExtrapolateMaxSec = 0.6
+deadEndEscapeMinDist = 85.0
+deadEndEscapeMaxDist = 180.0
+corridorRecycleIntervalTicks = 2
+corridorTargetCars = 18
+stationaryTargetCars = 26
+corridorSpawnMinDist = 340.0
+corridorSpawnMaxDist = 640.0
+corridorMaxLateral = 30.0
+corridorFallbackLateral = 85.0
+corridorMaxRecyclePerTick = 5
+corridorDonorMinDist = 1400.0
+corridorSpawnClearance = 24.0
+
+signalGreenSec = 16.0
+signalYellowSec = 2.0
+signalAllRedSec = 1.0
 signalHalfCycleSec = signalGreenSec + signalYellowSec + signalAllRedSec
 signalCycleSec = signalHalfCycleSec * 2.0
 
@@ -70,12 +92,84 @@ laneChangeClearFront = 45.0
 laneChangeCooldownSec = 16.0
 wayEntryLaneChangeChance = 0.25
 
+gopCarStatusPacketId = ComputeClassId("GopCarStatus")
+gopCarStatusStruct = struct.Struct("<QIfff16xfff")
 rtwWayStruct = struct.Struct("<IIfffIIIHBH")
 rtwPtStruct = struct.Struct("<fff")
 moveNormalStruct = struct.Struct("<BQIQHBIfIfIIIIBH")
 moveLaneChangeStruct = struct.Struct("<BQIQHBIfIfIIIIfBH")
 delObjHeaderStruct = struct.Struct("<BQI")
 sortByDistKey = itemgetter(0)
+
+
+def ParseGopCarStatus(payload: bytes) -> Optional[tuple[int, float, float, float, float, float, float]]:
+    if not payload:
+        return None
+    baseLen = PacketBaseLen(payload)
+    if len(payload) < baseLen + gopCarStatusStruct.size:
+        return None
+    objectId, ignoredTimeMs, x, y, z, vx, vy, vz = gopCarStatusStruct.unpack_from(payload, baseLen)
+    if not (
+        math.isfinite(x)
+        and math.isfinite(y)
+        and math.isfinite(z)
+        and math.isfinite(vx)
+        and math.isfinite(vy)
+        and math.isfinite(vz)
+    ):
+        return None
+    if abs(x) < 0.01 and abs(y) < 0.01:
+        return None
+    if abs(x) >= 500000.0 or abs(y) >= 500000.0 or abs(z) >= 50000.0:
+        return None
+    if abs(vx) >= 300.0 or abs(vy) >= 300.0 or abs(vz) >= 300.0:
+        return None
+    return objectId, x, y, z, vx, vy, vz
+
+
+def ParseGopAiCollide(payload: bytes) -> int:
+    if not payload:
+        return 0
+    baseLen = PacketBaseLen(payload)
+    if len(payload) < baseLen + 8:
+        return 0
+    return struct.unpack_from("<Q", payload, baseLen)[0]
+
+
+def HasContinuingNextWay(way: DriveWay) -> bool:
+    if way.nextWayId == nullWayId:
+        return False
+    nextWay = wayMap.ways.get(way.nextWayId)
+    return nextWay is not None and nextWay.length >= 25.0
+
+
+def IsNearAnyPosition(x: float, y: float, positions: list[tuple[float, float]], radiusSq: float) -> bool:
+    for px, py in positions:
+        dx = x - px
+        dy = y - py
+        if dx * dx + dy * dy <= radiusSq:
+            return True
+    return False
+
+
+def ScoreCarForSession(
+    car: TrafficCar,
+    px: float,
+    py: float,
+    hx: float,
+    hy: float,
+    isMoving: bool,
+) -> float:
+    rx = car.curX - px
+    ry = car.curY - py
+    dist = math.hypot(rx, ry)
+    if not isMoving:
+        return dist
+    along = rx * hx + ry * hy
+    lateral = abs(-rx * hy + ry * hx)
+    if along >= -30.0:
+        return dist + lateral * 3.0
+    return dist * 2.4 + 250.0
 
 
 def GetTrafficAgentId() -> int:
@@ -162,12 +256,17 @@ class TrafficWayMap:
         self.ways: dict[int, DriveWay] = {}
         self.wayList: list[DriveWay] = []
         self.wayCumWeights: list[float] = []
+        self.wayGrid: dict[tuple[int, int], list[DriveWay]] = {}
         self.loaded = False
 
     def Load(self) -> None:
         if self.loaded:
             return
         self.loaded = True
+        self.ways.clear()
+        self.wayList.clear()
+        self.wayCumWeights.clear()
+        self.wayGrid.clear()
         if not self.path.exists():
             logger.warning("Traffic way map missing: %s", self.path)
             return
@@ -188,6 +287,9 @@ class TrafficWayMap:
         unpackPt = rtwPtStruct.unpack_from
         waySize = rtwWayStruct.size
         wayWeights: list[float] = []
+        wayGrid: dict[tuple[int, int], list[DriveWay]] = {}
+        invCell = invGridCellSize
+        floor = math.floor
         for ignoredStep in range(count):
             if offset + waySize > rawLen:
                 break
@@ -230,7 +332,41 @@ class TrafficWayMap:
             if length >= 50.0:
                 self.wayList.append(way)
                 wayWeights.append(length)
+                midIdx = len(pts) // 2
+                seenCells = {
+                    (floor(pts[0][1] * invCell), floor(pts[0][2] * invCell)),
+                    (floor(pts[midIdx][1] * invCell), floor(pts[midIdx][2] * invCell)),
+                    (floor(pts[-1][1] * invCell), floor(pts[-1][2] * invCell)),
+                }
+                for cell in seenCells:
+                    bucket = wayGrid.get(cell)
+                    if bucket is None:
+                        wayGrid[cell] = [way]
+                    else:
+                        bucket.append(way)
         self.wayCumWeights = list(itertools.accumulate(wayWeights))
+        self.wayGrid = wayGrid
+
+    def QueryWaysNear(self, x: float, y: float, radius: float) -> list[DriveWay]:
+        if not self.wayGrid:
+            return []
+        cx = math.floor(x * invGridCellSize)
+        cy = math.floor(y * invGridCellSize)
+        span = max(1, math.ceil(radius * invGridCellSize))
+        found: list[DriveWay] = []
+        seenIds: set[int] = set()
+        wayGrid = self.wayGrid
+        for dx in range(-span, span + 1):
+            gx = cx + dx
+            for dy in range(-span, span + 1):
+                bucket = wayGrid.get((gx, cy + dy))
+                if bucket is None:
+                    continue
+                for way in bucket:
+                    if way.wayId not in seenIds:
+                        seenIds.add(way.wayId)
+                        found.append(way)
+        return found
 
 
 wayMap = TrafficWayMap()
@@ -263,6 +399,7 @@ class TrafficCar:
     laneCurveLen: float = 0.0
     laneDistShift: float = 0.0
     laneChangeCooldownUntil: float = 0.0
+    collided: bool = False
 
     def ClearLaneChange(self) -> None:
         self.laneFromWayId = nullWayId
@@ -330,9 +467,10 @@ class TrafficCar:
 
 
 trafficAgentAllowedPackets: tuple[int, ...] = (
+    gopCarStatusPacketId,
+    Packet.GopAICollide,
     Packet.PqEnterField,
     Packet.PqLeaveField,
-    Packet.GopAICollide,
 )
 
 
@@ -495,6 +633,7 @@ class TrafficWorld:
         car.roadSpeed = roadSpeed
         car.state = stateDriving
         car.moveMode = moveModeCruise
+
         if startSpeed < roadSpeed - 1.5 and way.length - startDist >= 4.0:
             v0 = startSpeed if startSpeed > 0.0 else 0.0
             rampSec = max(0.6, (roadSpeed - v0) / launchAccelMps2)
@@ -510,6 +649,7 @@ class TrafficWorld:
             car.segEndTickMs = (nowTickMs + rampMs) & 0xFFFFFFFF
             car.curX, car.curY = car.SampleWorldPos(startDist)
             return
+
         leadSec = clockLeadSec if car.WayDistToPathDist(startDist) >= roadSpeed * clockLeadSec else 0.0
         leadDist = startDist - roadSpeed * leadSec
         tickMs = (nowTickMs - int(leadSec * 1000.0)) & 0xFFFFFFFF
@@ -670,8 +810,11 @@ class TrafficWorld:
         now: float,
         nowTickMs: int,
         carsByWay: dict[int, list[tuple[float, float, TrafficCar]]],
+        *,
+        requireValidNext: bool = False,
+        ignoreCooldown: bool = False,
     ) -> bool:
-        if car.laneFromWayId != nullWayId or now < car.laneChangeCooldownUntil:
+        if car.laneFromWayId != nullWayId or (not ignoreCooldown and now < car.laneChangeCooldownUntil):
             return False
         if curDist < 10.0 or way.stopLimit - curDist < 85.0:
             return False
@@ -686,6 +829,8 @@ class TrafficWorld:
         for targetWayId in candidates:
             targetWay = ways.get(targetWayId)
             if targetWay is None:
+                continue
+            if requireValidNext and not HasContinuingNextWay(targetWay):
                 continue
             turnProjDist, latDist = targetWay.ProjectPoint(tx, ty)
             if not (2.0 <= latDist <= 6.2) or turnProjDist < 4.0:
@@ -756,7 +901,7 @@ class TrafficWorld:
     ) -> Optional[TrafficCar]:
         if not wayMap.wayList:
             return None
-        chosenWays = random.choices(wayMap.wayList, cum_weights=wayMap.wayCumWeights, k=16)
+        chosenWays = random.choices(wayMap.wayList, cum_weights=wayMap.wayCumWeights, k=24)
         safeSq = recycleSafeRadius * recycleSafeRadius
         for way in chosenWays:
             stopLimit = way.stopLimit
@@ -816,27 +961,211 @@ class TrafficWorld:
         if self.worldTask is None or self.worldTask.done():
             self.worldTask = asyncio.create_task(self.WorldLoop())
 
-    def ActivePlayerPositions(self) -> list[tuple[float, float]]:
-        positions: list[tuple[float, float]] = []
+    def Stop(self) -> None:
+        if self.worldTask is not None and not self.worldTask.done():
+            self.worldTask.cancel()
+        self.worldTask = None
+
+    def ActivePlayerStates(self, now: Optional[float] = None) -> list[tuple[float, float, float, float]]:
+        curNow = time.monotonic() if now is None else now
+        states: list[tuple[float, float, float, float]] = []
         for session in list(self.sessions):
             if not session.inField:
                 continue
-            fieldId, pos = session.ResolvePlayerState()
+            fieldId, pos, vel = session.ResolvePlayerMotion(curNow)
             if pos is not None and ((fieldId >> 16) & 0xFFFF) == 0:
                 if abs(pos[0]) >= 0.01 or abs(pos[1]) >= 0.01:
-                    positions.append((pos[0], pos[1]))
-        return positions
+                    states.append((pos[0], pos[1], vel[0], vel[1]))
+        return states
+
+    def MarkCarCollided(self, objectId: int) -> bool:
+        car = self.cars.get(objectId)
+        if car is None:
+            return False
+        car.collided = True
+        return True
+
+    def ReplenishPlayerCorridors(
+        self,
+        now: float,
+        nowTickMs: int,
+        playerStates: list[tuple[float, float, float, float]],
+    ) -> int:
+        if not playerStates or not wayMap.wayGrid:
+            return 0
+        playerPositions = [(px, py) for px, py, ignoredVx, ignoredVy in playerStates]
+        trackedByAny: set[int] = set()
+        for session in list(self.sessions):
+            if session.trackedIds:
+                trackedByAny.update(session.trackedIds)
+
+        minSpawnSq = corridorSpawnMinDist * corridorSpawnMinDist
+        donorMinSq = corridorDonorMinDist * corridorDonorMinDist
+        donorIter = iter(list(self.cars.values()))
+
+        def PickDonorCar() -> Optional[TrafficCar]:
+            for candidate in donorIter:
+                if candidate.objectId in trackedByAny or candidate.objectId not in self.cars:
+                    continue
+                if not IsNearAnyPosition(candidate.curX, candidate.curY, playerPositions, donorMinSq):
+                    return candidate
+            return None
+
+        recycledTotal = 0
+        for px, py, vx, vy in playerStates:
+            speed = math.hypot(vx, vy)
+            isMoving = speed >= movingSpeedThresholdMps
+            if isMoving:
+                invSpeed = 1.0 / speed
+                hx = vx * invSpeed
+                hy = vy * invSpeed
+                nearCheck = self.QueryCarsNear(px + hx * 260.0, py + hy * 260.0, 290.0)
+                curCount = 0
+                for car in nearCheck:
+                    rx = car.curX - px
+                    ry = car.curY - py
+                    along = rx * hx + ry * hy
+                    if 20.0 <= along <= 520.0 and abs(-rx * hy + ry * hx) <= corridorMaxLateral:
+                        curCount += 1
+                needed = min(corridorMaxRecyclePerTick, corridorTargetCars - curCount)
+                if needed <= 0:
+                    continue
+                candWays = wayMap.QueryWaysNear(px + hx * 490.0, py + hy * 490.0, 250.0)
+            else:
+                hx = 0.0
+                hy = 0.0
+                curCount = len(self.QueryCarsNear(px, py, 420.0))
+                needed = min(corridorMaxRecyclePerTick, stationaryTargetCars - curCount)
+                if needed <= 0:
+                    continue
+                candWays = wayMap.QueryWaysNear(px, py, 560.0)
+
+            if not candWays:
+                continue
+            random.shuffle(candWays)
+            latLimits = (corridorMaxLateral, corridorFallbackLateral) if isMoving else (1e9,)
+            spawnedHere = 0
+            for latLimit in latLimits:
+                if spawnedHere >= needed:
+                    break
+                for way in candWays:
+                    if spawnedHere >= needed:
+                        break
+                    stopLimit = way.stopLimit
+                    maxStart = min(way.length - 35.0, stopLimit - 20.0) if stopLimit >= 40.0 else way.length - 35.0
+                    if maxStart <= 5.0:
+                        continue
+                    chosenSpot: Optional[tuple[float, float, float]] = None
+                    for frac in (0.15, 0.50, 0.85):
+                        startDist = min(maxStart, max(2.0, maxStart * frac + random.uniform(-12.0, 12.0)))
+                        sx, sy = way.SamplePosition(startDist)
+                        if IsNearAnyPosition(sx, sy, playerPositions, minSpawnSq):
+                            continue
+                        if isMoving:
+                            rx = sx - px
+                            ry = sy - py
+                            along = rx * hx + ry * hy
+                            if not (corridorSpawnMinDist <= along <= corridorSpawnMaxDist):
+                                continue
+                            if abs(-rx * hy + ry * hx) > latLimit:
+                                continue
+                        else:
+                            dist = math.hypot(sx - px, sy - py)
+                            if not (corridorSpawnMinDist <= dist <= corridorSpawnMaxDist):
+                                continue
+                        if self.QueryCarsNear(sx, sy, corridorSpawnClearance):
+                            continue
+                        chosenSpot = (startDist, sx, sy)
+                        break
+                    if chosenSpot is None:
+                        continue
+                    donor = PickDonorCar()
+                    if donor is None:
+                        return recycledTotal
+                    self.cars.pop(donor.objectId, None)
+                    startDist, sx, sy = chosenSpot
+                    newCar = TrafficCar(
+                        objectId=self.AllocateObjectId(),
+                        carType=random.choice(trafficCarTypes),
+                        wayId=way.wayId,
+                        way=way,
+                        startDist=startDist,
+                        endDist=startDist,
+                        roadSpeed=way.speedMps,
+                        startSpeed=way.speedMps,
+                        moveMode=moveModeCruise,
+                        state=stateDriving,
+                        moveStartAt=now,
+                        moveEndAt=now,
+                        segStartTickMs=nowTickMs,
+                        segEndTickMs=nowTickMs,
+                        curX=sx,
+                        curY=sy,
+                    )
+                    self.StartCruise(newCar, startDist, way.speedMps, now, nowTickMs)
+                    self.cars[newCar.objectId] = newCar
+                    cell = (math.floor(sx * invGridCellSize), math.floor(sy * invGridCellSize))
+                    self.carGrid.setdefault(cell, []).append(newCar)
+                    spawnedHere += 1
+                    recycledTotal += 1
+        return recycledTotal
+
+    def UpdateLiveStatusFromUdp(
+        self,
+        objectId: int,
+        x: float,
+        y: float,
+        z: float,
+        vx: float,
+        vy: float,
+        now: Optional[float] = None,
+    ) -> bool:
+        active = [s for s in list(self.sessions) if s.inField and not s.writer.is_closing()]
+        if not active:
+            return False
+        target: Optional[TrafficAgentSession] = None
+        if objectId:
+            for session in active:
+                if session.carObjectId == objectId:
+                    target = session
+                    break
+        if target is None and (objectId & 0xFFFFFFFF):
+            lowCharId = objectId & 0xFFFFFFFF
+            for session in active:
+                if session.char is not None and session.char.charId == lowCharId:
+                    target = session
+                    break
+        if target is None and len(active) == 1:
+            sole = active[0]
+            if sole.carObjectId == 0 or sole.carObjectId == objectId:
+                target = sole
+        if target is None:
+            return False
+        target.UpdateLiveMotion(objectId, x, y, z, vx, vy, now=now)
+        return True
+
+    def ClearLiveMotionForChar(self, charId: int) -> None:
+        for session in list(self.sessions):
+            if session.char is not None and session.char.charId == charId:
+                session.ClearLiveMotion()
 
     def StepWorld(self, now: float, nowTickMs: int) -> tuple[list[int], list[TrafficCar]]:
         retiredIds: list[int] = []
         updatedCars: list[TrafficCar] = []
         carsByWay: dict[int, list[tuple[float, float, TrafficCar]]] = {}
         ways = wayMap.ways
+        activePlayerStates = self.ActivePlayerStates(now)
+        activePlayers = [(px, py) for px, py, ignoredVx, ignoredVy in activePlayerStates]
+        safeNoEvictSq = safeNoEvictRadius * safeNoEvictRadius
         self.tickCounter += 1
         rebuildGridNow = (self.tickCounter % gridRebuildIntervalTicks) == 0
         distMap: Optional[dict[int, float]] = {} if rebuildGridNow else None
 
         for objId, car in self.cars.items():
+            if car.collided:
+                if not (activePlayers and IsNearAnyPosition(car.curX, car.curY, activePlayers, safeNoEvictSq)):
+                    retiredIds.append(objId)
+                continue
             if car.state == stateBraking and now >= car.moveEndAt - 0.03:
                 car.state = stateStopped
                 car.startDist = car.endDist
@@ -934,7 +1263,10 @@ class TrafficWorld:
                         if curDist >= way.length - 4.0 and (stopLineDist <= 0.0 or curDist >= stopLineDist + 0.5):
                             nextWay = ways.get(way.nextWayId) if way.nextWayId != nullWayId else None
                             if nextWay is None or nextWay.length < 25.0:
-                                retiredIds.append(objId)
+                                if activePlayers and IsNearAnyPosition(car.curX, car.curY, activePlayers, safeNoEvictSq):
+                                    car.resumeAt = now + 1.0
+                                else:
+                                    retiredIds.append(objId)
                             elif self.IsLaneWindowClear(carsByWay, nextWay.wayId, -5.0, queueSpacingMeters, objId):
                                 car.ClearLaneChange()
                                 car.wayId = nextWay.wayId
@@ -967,7 +1299,13 @@ class TrafficWorld:
                 if curDist >= way.length:
                     nextWay = ways.get(way.nextWayId) if way.nextWayId != nullWayId else None
                     if nextWay is None or nextWay.length < 25.0:
-                        retiredIds.append(objId)
+                        endX, endY = car.SampleWorldPos(way.length)
+                        if activePlayers and IsNearAnyPosition(endX, endY, activePlayers, safeNoEvictSq):
+                            self.StartBrake(car, way.length, way.length, 0.0, now, nowTickMs)
+                            car.resumeAt = now + 1.0
+                            updatedCars.append(car)
+                        else:
+                            retiredIds.append(objId)
                         continue
                     overshoot = min(curDist - way.length, nextWay.length * 0.25)
                     hasNextObstacle = not self.IsLaneWindowClear(carsByWay, nextWay.wayId, 0.0, 110.0, objId)
@@ -981,6 +1319,25 @@ class TrafficWorld:
                     car.way = nextWay
                     self.StartCruise(car, overshoot, curSpeed, now, nowTickMs)
                     carsByWay.setdefault(nextWay.wayId, []).append((overshoot, curSpeed, car))
+                    updatedCars.append(car)
+                    continue
+
+                distToStop = way.stopLimit - curDist
+                if (
+                    deadEndEscapeMinDist <= distToStop <= deadEndEscapeMaxDist
+                    and not HasContinuingNextWay(way)
+                    and self.TryMidWayLaneChange(
+                        car,
+                        way,
+                        curDist,
+                        curSpeed,
+                        now,
+                        nowTickMs,
+                        carsByWay,
+                        requireValidNext=True,
+                        ignoreCooldown=True,
+                    )
+                ):
                     updatedCars.append(car)
                     continue
 
@@ -1027,12 +1384,14 @@ class TrafficWorld:
 
         deficit = worldCarTarget - len(self.cars)
         if deficit > 0:
-            avoid = self.ActivePlayerPositions()
-            for ignoredSpawn in range(min(deficit, 16)):
-                car = self.SpawnWorldCar(now, nowTickMs, avoid, preferStart=True)
+            for ignoredSpawn in range(min(deficit, 32)):
+                car = self.SpawnWorldCar(now, nowTickMs, activePlayers, preferStart=True)
                 if car is not None:
                     cell = (math.floor(car.curX * invGridCellSize), math.floor(car.curY * invGridCellSize))
                     self.carGrid.setdefault(cell, []).append(car)
+
+        if activePlayerStates and (self.tickCounter % corridorRecycleIntervalTicks) == 0:
+            self.ReplenishPlayerCorridors(now, nowTickMs, activePlayerStates)
 
         return retiredIds, updatedCars
 
@@ -1050,9 +1409,10 @@ class TrafficWorld:
                 self.ResumeIfPaused(now)
                 nowTickMs = GetServerTickMs()
                 retiredIds, updatedCars = self.StepWorld(now, nowTickMs)
+                encodedMoves: dict[int, bytes] = {}
                 for session in list(self.sessions):
                     if session.inField and not session.writer.is_closing():
-                        await session.SyncFromWorld(now, nowTickMs, retiredIds, updatedCars)
+                        await session.SyncFromWorld(now, nowTickMs, retiredIds, updatedCars, encodedMoves)
         except asyncio.CancelledError:
             pass
         except Exception as err:
@@ -1060,6 +1420,20 @@ class TrafficWorld:
 
 
 trafficWorld = TrafficWorld()
+cachedRaceHub = None
+
+
+def GetRaceHub():
+    global cachedRaceHub
+    if cachedRaceHub is None:
+        from src.network.race_agent import raceHub
+
+        cachedRaceHub = raceHub
+    return cachedRaceHub
+
+
+def StopTrafficWorld() -> None:
+    trafficWorld.Stop()
 
 
 def ParseEnterField(payload: bytes) -> tuple[int, Optional[tuple[float, float, float]]]:
@@ -1085,6 +1459,10 @@ class TrafficAgentSession:
         self.inField = False
         self.fieldId = 0
         self.enterPos: Optional[tuple[float, float, float]] = None
+        self.carObjectId = 0
+        self.livePos: Optional[tuple[float, float, float]] = None
+        self.liveVel: tuple[float, float] = (0.0, 0.0)
+        self.liveUpdatedAt = 0.0
         self.trackedIds: set[int] = set()
         peer = writer.get_extra_info("peername")
         self.peer = f"{peer[0]}:{peer[1]}" if peer else "?"
@@ -1093,16 +1471,56 @@ class TrafficAgentSession:
         if not self.writer.is_closing():
             self.writer.write(data)
 
+    def ClearLiveMotion(self) -> None:
+        self.livePos = None
+        self.liveVel = (0.0, 0.0)
+        self.liveUpdatedAt = 0.0
+
+    def UpdateLiveMotion(
+        self,
+        objectId: int,
+        x: float,
+        y: float,
+        z: float,
+        vx: float,
+        vy: float,
+        now: Optional[float] = None,
+    ) -> None:
+        if not self.inField:
+            return
+        if objectId:
+            self.carObjectId = objectId
+        self.livePos = (x, y, z)
+        self.liveVel = (vx, vy)
+        self.liveUpdatedAt = time.monotonic() if now is None else now
+
     def ResolvePlayerState(self) -> tuple[int, Optional[tuple[float, float, float]]]:
         char = self.char or db.LatestCharacter()
         if char:
             self.char = char
         activeFieldId = self.fieldId if self.fieldId else (char.townId if char else 0)
-        if char and (abs(char.lastX) >= 0.01 or abs(char.lastY) >= 0.01):
+        charInSeoul = bool(char and ((char.townId >> 16) & 0xFFFF) == 0)
+        if charInSeoul and (abs(char.lastX) >= 0.01 or abs(char.lastY) >= 0.01):
             return activeFieldId, (char.lastX, char.lastY, char.lastZ)
         if self.enterPos is not None:
             return activeFieldId, self.enterPos
+        if char and (abs(char.lastX) >= 0.01 or abs(char.lastY) >= 0.01):
+            return activeFieldId, (char.lastX, char.lastY, char.lastZ)
         return activeFieldId, None
+
+    def ResolvePlayerMotion(
+        self,
+        now: float,
+    ) -> tuple[int, Optional[tuple[float, float, float]], tuple[float, float]]:
+        activeFieldId, fallbackPos = self.ResolvePlayerState()
+        if self.livePos is not None and self.liveUpdatedAt > 0.0:
+            age = now - self.liveUpdatedAt
+            if -1.0 <= age <= liveMotionMaxAgeSec:
+                dt = max(0.0, min(liveExtrapolateMaxSec, age))
+                vx, vy = self.liveVel
+                lx, ly, lz = self.livePos
+                return activeFieldId, (lx + vx * dt, ly + vy * dt, lz), (vx, vy)
+        return activeFieldId, fallbackPos, (0.0, 0.0)
 
     def BuildLiveMovePacket(self, car: TrafficCar, now: float, nowTickMs: int, mapId: int) -> bytes:
         way = car.way
@@ -1129,21 +1547,39 @@ class TrafficAgentSession:
         nowTickMs: int,
         retiredIds: list[int],
         updatedCars: list[TrafficCar],
+        encodedMoves: Optional[dict[int, bytes]] = None,
     ) -> None:
-        fieldId, playerPos = self.ResolvePlayerState()
+        fieldId, playerPos, playerVel = self.ResolvePlayerMotion(now)
         if playerPos is None or (abs(playerPos[0]) < 0.01 and abs(playerPos[1]) < 0.01):
             return
         px, py = playerPos[0], playerPos[1]
         mapId = (fieldId >> 16) & 0xFFFF
-        from src.network.race_agent import raceHub
+        raceHub = GetRaceHub()
 
         inRace = bool(self.char and raceHub.IsCharInRace(self.char.charId))
         if mapId != 0 or inRace:
+            self.ClearLiveMotion()
             if self.trackedIds:
                 self.Send(BuildGopDelObjectVec(list(self.trackedIds)))
                 self.trackedIds.clear()
                 await self.writer.drain()
             return
+
+        vx, vy = playerVel
+        speed = math.hypot(vx, vy)
+        isMoving = speed >= movingSpeedThresholdMps
+        if isMoving:
+            invSpeed = 1.0 / speed
+            hx = vx * invSpeed
+            hy = vy * invSpeed
+            lookAhead = min(maxLookAheadMeters, speed * lookAheadTimeSec)
+            qx = px + hx * lookAhead
+            qy = py + hy * lookAhead
+        else:
+            hx = 0.0
+            hy = 0.0
+            qx = px
+            qy = py
 
         tracked = self.trackedIds
         removedIds: list[int] = []
@@ -1154,18 +1590,56 @@ class TrafficAgentSession:
                     removedIds.append(objId)
 
         leaveSq = aoiLeaveRadius * aoiLeaveRadius
+        safeNoEvictSq = safeNoEvictRadius * safeNoEvictRadius
         worldCars = trafficWorld.cars
+        evictable: list[tuple[float, int]] = []
         for objId in list(tracked):
             car = worldCars.get(objId)
             if car is None:
                 tracked.remove(objId)
                 removedIds.append(objId)
                 continue
-            dx = car.curX - px
-            dy = car.curY - py
-            if dx * dx + dy * dy > leaveSq:
+            rx = car.curX - px
+            ry = car.curY - py
+            distSq = rx * rx + ry * ry
+            if distSq > leaveSq:
                 tracked.remove(objId)
                 removedIds.append(objId)
+                continue
+            if isMoving and distSq > safeNoEvictSq and (rx * hx + ry * hy) < -farBehindReleaseMeters:
+                tracked.remove(objId)
+                removedIds.append(objId)
+                continue
+            if distSq > safeNoEvictSq:
+                evictable.append((ScoreCarForSession(car, px, py, hx, hy, isMoving), objId))
+
+        nearbyCars = trafficWorld.QueryCarsNear(qx, qy, aoiEnterRadius)
+        scoredNew: list[tuple[float, TrafficCar]] = []
+        for car in nearbyCars:
+            if car.objectId in tracked:
+                continue
+            if isMoving:
+                along = (car.curX - px) * hx + (car.curY - py) * hy
+                if along < -behindEnterHysteresisMeters:
+                    continue
+            scoredNew.append((ScoreCarForSession(car, px, py, hx, hy, isMoving), car))
+        if scoredNew:
+            scoredNew.sort(key=sortByDistKey)
+
+        remainingSlots = maxTrackedCarsPerSession - len(tracked)
+        if scoredNew and len(scoredNew) > remainingSlots and evictable:
+            evictable.sort(key=sortByDistKey, reverse=True)
+            evictIdx = 0
+            evictLen = len(evictable)
+            while remainingSlots < len(scoredNew) and evictIdx < evictLen:
+                worstScore, worstObjId = evictable[evictIdx]
+                nextNewScore = scoredNew[remainingSlots][0] if remainingSlots >= 0 else scoredNew[0][0]
+                if worstScore <= nextNewScore + evictScoreHysteresis:
+                    break
+                tracked.discard(worstObjId)
+                removedIds.append(worstObjId)
+                remainingSlots += 1
+                evictIdx += 1
 
         wroteData = False
         if removedIds:
@@ -1173,9 +1647,11 @@ class TrafficAgentSession:
             wroteData = True
 
         for car in updatedCars:
-            if car.objectId in tracked:
-                self.Send(
-                    BuildGopAiCarMove(
+            objId = car.objectId
+            if objId in tracked:
+                movePkt = encodedMoves.get(objId) if encodedMoves is not None else None
+                if movePkt is None:
+                    movePkt = BuildGopAiCarMove(
                         car,
                         car.startDist,
                         car.endDist,
@@ -1184,19 +1660,16 @@ class TrafficAgentSession:
                         car.way.nextWayId,
                         mapId,
                     )
-                )
+                    if encodedMoves is not None:
+                        encodedMoves[objId] = movePkt
+                self.Send(movePkt)
                 wroteData = True
 
-        remainingSlots = maxTrackedCarsPerSession - len(tracked)
-        if remainingSlots > 0:
-            nearbyCars = trafficWorld.QueryCarsNear(px, py, aoiEnterRadius)
-            newCars = [car for car in nearbyCars if car.objectId not in tracked]
-            if newCars:
-                newCars.sort(key=lambda c: (c.curX - px) * (c.curX - px) + (c.curY - py) * (c.curY - py))
-                for car in newCars[:remainingSlots]:
-                    self.Send(self.BuildLiveMovePacket(car, now, nowTickMs, mapId))
-                    tracked.add(car.objectId)
-                wroteData = True
+        if remainingSlots > 0 and scoredNew:
+            for ignoredScore, car in scoredNew[:remainingSlots]:
+                self.Send(self.BuildLiveMovePacket(car, now, nowTickMs, mapId))
+                tracked.add(car.objectId)
+            wroteData = True
 
         if wroteData and not self.writer.is_closing():
             await self.writer.drain()
@@ -1220,6 +1693,8 @@ class TrafficAgentSession:
             self.inField = False
             self.fieldId = 0
             self.enterPos = None
+            self.carObjectId = 0
+            self.ClearLiveMotion()
             self.trackedIds.clear()
             trafficWorld.sessions.discard(self)
             self.writer.close()
@@ -1242,10 +1717,11 @@ class TrafficAgentSession:
             self.fieldId = fieldId
             self.enterPos = enterPos
             self.char = self.char or db.LatestCharacter()
+            self.ClearLiveMotion()
             self.trackedIds.clear()
-            self.Send(BuildPrEnterField(True, fieldId or 1))
+            self.Send(BuildPrEnterField(True, 0, 1))
             mapId = (fieldId >> 16) & 0xFFFF
-            from src.network.race_agent import raceHub
+            raceHub = GetRaceHub()
 
             inRace = bool(self.char and raceHub.IsCharInRace(self.char.charId))
             self.inField = mapId == 0 and not inRace
@@ -1258,11 +1734,22 @@ class TrafficAgentSession:
             self.inField = False
             self.fieldId = 0
             self.enterPos = None
+            self.carObjectId = 0
+            self.ClearLiveMotion()
             self.trackedIds.clear()
+        elif packetType == gopCarStatusPacketId:
+            parsed = ParseGopCarStatus(payload)
+            if parsed is not None:
+                objectId, x, y, z, vx, vy, ignoredVz = parsed
+                self.UpdateLiveMotion(objectId, x, y, z, vx, vy)
         elif packetType == Packet.PqTimeSync:
             clientTime = ReadTimeSyncClientTime(payload)
             self.Send(BuildPrTimeSync(clientTime, GetServerTickMs()))
-        elif packetType in (Packet.PqKeepAlive, Packet.GopAICollide):
+        elif packetType == Packet.GopAICollide:
+            collidedId = ParseGopAiCollide(payload)
+            if collidedId:
+                trafficWorld.MarkCarCollided(collidedId)
+        elif packetType == Packet.PqKeepAlive:
             pass
         else:
             logger.debug("Unhandled traffic packet class=0x%08X name=%s len=%d", packetType, name, len(payload))
