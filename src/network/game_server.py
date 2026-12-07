@@ -747,14 +747,12 @@ def BuildCarTrunkInventory(car: Car, char: Optional[Character] = None) -> bytes:
 
 
 def BuildCarListItem(car: Car) -> bytes:
-    fuel, maxFuel = GetCarFuel(car)
     w = PacketWriter()
     w.WriteU32(car.carId)
     w.WriteUtf16String(car.name or GetCarModelName(car))
     w.WriteU16(GetCarModelId(car))
-    w.WriteU16(GetCarGrade(car))
-    w.WriteU32(fuel)
-    w.WriteU32(maxFuel)
+    w.WriteU16(max(1, int(car.level)) & 0xFFFF)
+    w.WriteU64(ToNonNegativeInt(car.mileage, 0))
     return w.ToBytes()
 
 

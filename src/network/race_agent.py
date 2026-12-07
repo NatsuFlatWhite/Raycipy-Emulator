@@ -37,8 +37,8 @@ raceRoomsPerPage = 10
 raceChannels: tuple[tuple[str, int, int], ...] = (
     ("초보 채널", 1, 50),
     ("중수 채널", 30, 120),
-    ("고수 채널", 100, 999),
-    ("자유 채널", 1, 999),
+    ("고수 채널", 100, 0xFFFF),
+    ("자유 채널", 1, 0xFFFF),
 )
 
 raceTrackRewardRatio: dict[int, float] = {

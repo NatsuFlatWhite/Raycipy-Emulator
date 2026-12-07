@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from src.game.database import Car, Character, maxMoney, maxRelaxGauge
+from src.game.database import Car, Character, maxCarLevel, maxCharacterLevel, maxMoney, maxRelaxGauge
 
 
 bonusTimeActive = True
@@ -20,9 +20,6 @@ mileageShortStepKm = 10
 mileageShortStepExp = 10
 mileageLongStepKm = 1000
 mileageLongStepExp = 100
-
-maxCharacterLevel = 999
-maxCarLevel = 999
 
 
 def GetUserNextLevelExp(level: int) -> int:
@@ -55,7 +52,7 @@ def AddUserExp(char: Optional[Character], amount: int) -> int:
     if not char or amount <= 0:
         return 0
     gained = int(amount)
-    level = max(1, min(maxCharacterLevel, int(char.level or 1)))
+    level = max(1, int(char.level or 1))
     exp = max(0, int(char.exp)) + gained
     while level < maxCharacterLevel:
         nextExp = GetUserNextLevelExp(level)
@@ -72,7 +69,7 @@ def AddCarExp(car: Optional[Car], amount: int) -> int:
     if not car or amount <= 0:
         return 0
     gained = int(amount)
-    level = max(1, min(maxCarLevel, int(car.level or 1)))
+    level = max(1, int(car.level or 1))
     exp = max(0, int(car.exp)) + gained
     while level < maxCarLevel:
         nextExp = GetCarNextLevelExp(level)
